@@ -3,5 +3,7 @@ import 'package:upasthiti/data/repository.dart';
 
 Future<Repository> openTestRepo() {
   sqfliteFfiInit();
-  return Repository.open(inMemoryDatabasePath, factory: databaseFactoryFfiNoIsolate);
+  // Each call gets its own, separate in-memory database.
+  return Repository.open(inMemoryDatabasePath,
+      factory: databaseFactoryFfiNoIsolate, singleInstance: false);
 }

@@ -23,14 +23,14 @@ void main() {
     expect(await repo.classes(), hasLength(2));
   });
 
-  test('students sorted by roll (missing roll last), then name', () async {
+  test('students sorted by roll', () async {
     final c = await repo.addClass('X');
     await repo.addStudent(c, 'Zed', roll: 2);
-    await repo.addStudent(c, 'Amy');
     await repo.addStudent(c, 'Bob', roll: 1);
     await repo.addStudent(c, 'Cat', roll: 10);
+    await repo.addStudent(c, 'Amy'); // next number: 11
     expect((await repo.students(c)).map((s) => s.name), ['Bob', 'Zed', 'Cat', 'Amy']);
-    expect(await repo.maxRoll(c), 10);
+    expect(await repo.maxRoll(c), 11);
   });
 
   test('marks: set, overwrite, clear, bulk, per-day isolation', () async {

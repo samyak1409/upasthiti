@@ -90,7 +90,7 @@ class _ExportScreenState extends State<ExportScreen> {
     try {
       await work();
     } catch (e) {
-      if (mounted) showMessage(context, 'Export failed: $e');
+      if (mounted) showMessage(context, 'Export failed. ${errorText(e)}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

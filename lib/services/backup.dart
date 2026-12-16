@@ -36,7 +36,10 @@ Uint8List encodeBackupData(Map<String, Object?> data, {DateTime? now}) {
 
 /// Validates backup bytes and returns the `data` part, or throws a
 /// [FormatException] with a human-readable message.
-Map<String, Object?> decodeBackup(List<int> bytes) {
+Map<String, Object?> decodeBackup(List<int> bytes) => readBackup(bytes).data;
+
+/// Like [decodeBackup], also returning when the backup was made.
+({Map<String, Object?> data, DateTime? createdAt}) readBackup(List<int> bytes) {
   Object? doc;
   try {
     doc = jsonDecode(utf8.decode(bytes));
@@ -51,7 +54,27 @@ Map<String, Object?> decodeBackup(List<int> bytes) {
     throw const FormatException(
         'This backup was made by a newer version of the app. Update the app first.');
   }
-  return (doc['data'] as Map).cast<String, Object?>();
+  return (
+    data: (doc['data'] as Map).cast<String, Object?>(),
+    createdAt: doc['createdAt'] is String
+        ? DateTime.tryParse(doc['createdAt'] as String)
+        : null,
+  );
+}
+
+/// A usable backup found in the backup folder.
+class FoundBackup {
+  const FoundBackup({
+    required this.bytes,
+    required this.createdAt,
+    required this.classes,
+    required this.students,
+  });
+
+  final Uint8List bytes;
+  final DateTime? createdAt;
+  final int classes;
+  final int students;
 }
 
 /// Where backups go. On Android this is a user-picked folder accessed via
@@ -62,6 +85,9 @@ abstract class BackupFolder {
   Future<void> write(String uri, String name, Uint8List bytes);
   Future<List<String>> list(String uri);
   Future<void> delete(String uri, String name);
+
+  /// Reads a file from the folder (null if it doesn't exist).
+  Future<Uint8List?> read(String uri, String name);
   Future<Uint8List?> pickFile();
 
   /// Opens Android's "Save as" screen (starting in [initialFolderUri] when
@@ -92,6 +118,10 @@ class AndroidBackupFolder implements BackupFolder {
   @override
   Future<void> delete(String uri, String name) =>
       _ch.invokeMethod('deleteFile', {'uri': uri, 'name': name});
+
+  @override
+  Future<Uint8List?> read(String uri, String name) =>
+      _ch.invokeMethod<Uint8List>('readFile', {'uri': uri, 'name': name});
 
   @override
   Future<Uint8List?> pickFile() => _ch.invokeMethod<Uint8List>('pickFile');
@@ -239,13 +269,23 @@ class BackupService {
 
   /// Chooses (or changes) the backup folder and backs up immediately.
   /// Returns false if the user cancelled.
-  Future<bool> chooseFolder() async {
+  ///
+  /// If the app has no data yet and the folder holds a backup (e.g. after a
+  /// reinstall or on a new phone), [onBackupFound] is called with the newest
+  /// usable one before the folder is put to use, so the user can restore it
+  /// first. Nothing in the folder is overwritten before that.
+  Future<bool> chooseFolder(
+      {Future<void> Function(FoundBackup found)? onBackupFound}) async {
     final uri = await folder.pickFolder();
     if (uri == null) return false;
     String? name;
     try {
       name = await folder.folderName(uri);
     } catch (_) {}
+    if (name != null && onBackupFound != null && !await hasData()) {
+      final found = await findBackup(uri);
+      if (found != null) await onBackupFound(found);
+    }
     await repo.setMeta(_kFolder, uri);
     // One update with the final state, so the app never flickers to the
     // setup screen while a new folder is being checked.
@@ -257,6 +297,36 @@ class BackupService {
     );
     if (name != null) await backupNow();
     return true;
+  }
+
+  /// The newest backup in the folder that can be read and isn't empty, or
+  /// null. Damaged or empty files are skipped.
+  Future<FoundBackup?> findBackup(String uri) async {
+    final List<String> names;
+    try {
+      names = (await folder.list(uri)).where(backupNamePattern.hasMatch).toList()
+        ..sort(); // date in name => chronological
+    } catch (_) {
+      return null;
+    }
+    for (final n in names.reversed) {
+      try {
+        final bytes = await folder.read(uri, n);
+        if (bytes == null) continue;
+        final b = readBackup(bytes);
+        final classes = (b.data['classes'] as List).length;
+        if (classes == 0) continue;
+        return FoundBackup(
+          bytes: bytes,
+          createdAt: b.createdAt,
+          classes: classes,
+          students: (b.data['students'] as List).length,
+        );
+      } catch (_) {
+        continue; // damaged: try an older one
+      }
+    }
+    return null;
   }
 
   /// Writes an exported file straight into the backup folder (replacing a
@@ -324,6 +394,9 @@ class BackupService {
     return ok;
   }
 
+  /// Whether the app has anything worth backing up.
+  Future<bool> hasData() async => !_isEmpty(await repo.dump());
+
   static bool _isEmpty(Map<String, Object?> data) =>
       (data['classes'] as List).isEmpty &&
       (data['students'] as List).isEmpty &&
@@ -357,8 +430,12 @@ class BackupService {
         'before-restore-${DateTime.now().millisecondsSinceEpoch}.json', current);
     try {
       await repo.replaceAll(data);
-    } catch (e) {
-      throw FormatException('The backup file is damaged ($e). Nothing was changed.');
+    } on FormatException catch (e) {
+      throw FormatException("Can't restore this backup. ${e.message} "
+          'Nothing was changed.');
+    } catch (_) {
+      throw const FormatException(
+          'This backup file is damaged. Nothing was changed.');
     }
   }
 

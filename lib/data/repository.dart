@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'models.dart';
+import 'roll_rules.dart';
+import 'student_list_parser.dart';
 
 /// Single source of truth for all app data, backed by SQLite.
 ///
@@ -20,12 +22,14 @@ class Repository extends ChangeNotifier {
 
   /// Opens (creating if needed) the database at [path].
   /// Pass [factory] in tests (sqflite_common_ffi); the app uses the default.
-  static Future<Repository> open(String path, {DatabaseFactory? factory}) async {
+  static Future<Repository> open(String path,
+      {DatabaseFactory? factory, bool singleInstance = true}) async {
     final f = factory ?? databaseFactory;
     final db = await f.openDatabase(
       path,
       options: OpenDatabaseOptions(
         version: schemaVersion,
+        singleInstance: singleInstance,
         onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
         onCreate: (db, _) => _createSchema(db),
       ),
@@ -45,7 +49,7 @@ class Repository extends ChangeNotifier {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
         name TEXT NOT NULL,
-        roll INTEGER,
+        roll INTEGER NOT NULL,
         archived INTEGER NOT NULL DEFAULT 0
       )''');
     await db.execute('''
@@ -119,27 +123,76 @@ class Repository extends ChangeNotifier {
     return rows.map(_studentFromRow).toList();
   }
 
+  /// Roll numbers used by the class's current students: roll -> name.
+  /// [exceptId] leaves one student out (the one being edited/restored).
+  Future<Map<int, String>> rollsInUse(int classId, {int? exceptId}) =>
+      _rollsInUse(_db, classId, exceptId: exceptId);
+
+  static Future<Map<int, String>> _rollsInUse(DatabaseExecutor db, int classId,
+      {int? exceptId}) async {
+    final rows = await db.query(
+      'students',
+      columns: ['roll', 'name'],
+      where: 'class_id = ? AND archived = 0 AND roll IS NOT NULL AND id != ?',
+      whereArgs: [classId, exceptId ?? -1],
+    );
+    return {for (final r in rows) r['roll'] as int: r['name'] as String};
+  }
+
+  /// Throws [RollNumberException] if the roll rules (see roll_rules.dart)
+  /// would be broken.
+  static Future<void> _checkRolls(
+      DatabaseExecutor db, int classId, List<int?> rolls,
+      {int? exceptId}) async {
+    final problems = rollProblems(
+        rolls, await _rollsInUse(db, classId, exceptId: exceptId));
+    if (problems.isNotEmpty) throw RollNumberException(problems.first);
+  }
+
+  static Future<int> _maxRoll(DatabaseExecutor db, int classId) async {
+    final r = await db.rawQuery(
+        'SELECT MAX(roll) AS m FROM students WHERE class_id = ?', [classId]);
+    return (r.first['m'] as int?) ?? 0;
+  }
+
+  static void _checkName(String name) {
+    final p = nameProblem(name);
+    if (p != null) throw FormatException(p);
+  }
+
+  /// Adds one student. Without [roll], the next number is used.
   Future<int> addStudent(int classId, String name, {int? roll}) async {
-    final id = await _db.insert('students', {
-      'class_id': classId,
-      'name': _clean(name),
-      'roll': roll,
+    _checkName(name);
+    late int id;
+    await _db.transaction((txn) async {
+      final r = roll ?? await _maxRoll(txn, classId) + 1;
+      await _checkRolls(txn, classId, [r]);
+      id = await txn.insert('students', {
+        'class_id': classId,
+        'name': _clean(name),
+        'roll': r,
+      });
     });
     notifyListeners();
     return id;
   }
 
-  /// Adds many students in one transaction (all or nothing).
-  Future<void> addStudents(
-      int classId, List<({String name, int? roll})> list) async {
-    if (list.isEmpty) return;
+  /// Adds students in the given order, numbered from the next free roll
+  /// number (after the highest ever used in the class, so a removed
+  /// student's number is not silently reused). All or nothing.
+  Future<void> addStudents(int classId, List<String> names) async {
+    if (names.isEmpty) return;
+    names.forEach(_checkName);
     await _db.transaction((txn) async {
+      final first = await _maxRoll(txn, classId) + 1;
+      final rolls = [for (var i = 0; i < names.length; i++) first + i];
+      await _checkRolls(txn, classId, rolls);
       final batch = txn.batch();
-      for (final s in list) {
+      for (var i = 0; i < names.length; i++) {
         batch.insert('students', {
           'class_id': classId,
-          'name': _clean(s.name),
-          'roll': s.roll,
+          'name': _clean(names[i]),
+          'roll': rolls[i],
         });
       }
       await batch.commit(noResult: true);
@@ -147,16 +200,46 @@ class Repository extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> updateStudent(int id, {required String name, int? roll}) async {
-    await _db.update('students', {'name': _clean(name), 'roll': roll},
-        where: 'id = ?', whereArgs: [id]);
+  Future<void> updateStudent(int id, {required String name, required int roll}) async {
+    _checkName(name);
+    await _db.transaction((txn) async {
+      final rows = await txn.query('students',
+          columns: ['class_id', 'archived'], where: 'id = ?', whereArgs: [id]);
+      if (rows.isEmpty) return;
+      // Removed students don't hold a number, so only check current ones.
+      if (rows.first['archived'] == 0) {
+        await _checkRolls(txn, rows.first['class_id'] as int, [roll],
+            exceptId: id);
+      } else if (rollProblem(roll, const {}) case final p?) {
+        throw RollNumberException(p);
+      }
+      await txn.update('students', {'name': _clean(name), 'roll': roll},
+          where: 'id = ?', whereArgs: [id]);
+    });
     notifyListeners();
   }
 
   /// Archiving hides a student from daily marking but keeps their history.
+  /// Restoring (archived = false) fails with [RollNumberException] if the
+  /// student's roll number has meanwhile been given to someone else.
   Future<void> setStudentArchived(int id, bool archived) async {
-    await _db.update('students', {'archived': archived ? 1 : 0},
-        where: 'id = ?', whereArgs: [id]);
+    await _db.transaction((txn) async {
+      if (!archived) {
+        final rows = await txn.query('students',
+            columns: ['class_id', 'roll'], where: 'id = ?', whereArgs: [id]);
+        if (rows.isEmpty) return;
+        final r = rows.first;
+        final taken = await _rollsInUse(txn, r['class_id'] as int, exceptId: id);
+        final roll = r['roll'] as int?;
+        final holder = taken[roll];
+        if (holder != null) {
+          throw RollNumberException(
+              "Roll $roll is now $holder's. Change $holder's roll first.");
+        }
+      }
+      await txn.update('students', {'archived': archived ? 1 : 0},
+          where: 'id = ?', whereArgs: [id]);
+    });
     notifyListeners();
   }
 
@@ -167,11 +250,7 @@ class Repository extends ChangeNotifier {
   }
 
   /// Highest roll number in the class (active or archived), or 0.
-  Future<int> maxRoll(int classId) async {
-    final r = await _db.rawQuery(
-        'SELECT MAX(roll) AS m FROM students WHERE class_id = ?', [classId]);
-    return (r.first['m'] as int?) ?? 0;
-  }
+  Future<int> maxRoll(int classId) => _maxRoll(_db, classId);
 
   // ------------------------------------------------------------- attendance
 
@@ -322,6 +401,18 @@ class Repository extends ChangeNotifier {
     final classes = _rows(data, 'classes');
     final students = _rows(data, 'students');
     final attendance = _rows(data, 'attendance');
+    // Same rules as when adding students, checked up front so the user gets
+    // a clear reason (the database would reject some of these on its own).
+    for (final st in students) {
+      final roll = st['roll'];
+      if (roll is! int || roll < 1 || roll > maxRollNumber) {
+        throw const FormatException('It has missing or invalid roll numbers.');
+      }
+      final name = st['name'];
+      if (name is! String || nameProblem(name) != null) {
+        throw const FormatException('It has invalid student names.');
+      }
+    }
     await _db.transaction((txn) async {
       await txn.delete('attendance');
       await txn.delete('students');
@@ -361,6 +452,14 @@ class Repository extends ChangeNotifier {
       // Foreign keys are enforced, so dangling references throw here and
       // roll back the whole transaction.
       await batch.commit(noResult: true);
+      // Unique roll numbers among current students (throwing rolls back).
+      final dup = await txn.rawQuery(
+          'SELECT 1 FROM students WHERE archived = 0 '
+          'GROUP BY class_id, roll HAVING COUNT(*) > 1 LIMIT 1');
+      if (dup.isNotEmpty) {
+        throw const FormatException(
+            'It has the same roll number twice in a class.');
+      }
     });
     notifyListeners();
   }

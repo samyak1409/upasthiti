@@ -74,8 +74,13 @@ class _UpasthitiAppState extends State<UpasthitiApp> {
         // Without a working backup folder the app cannot be used.
         builder: (context, child) => ValueListenableBuilder<BackupStatus>(
           valueListenable: widget.backup.status,
-          builder: (context, s, _) =>
-              s.needsFolder ? SetupScreen(backup: widget.backup) : child!,
+          builder: (context, s, _) => s.needsFolder
+              // Own Navigator: the setup screen shows dialogs (restore).
+              ? Navigator(
+                  onGenerateRoute: (_) => MaterialPageRoute<void>(
+                      builder: (_) => SetupScreen(backup: widget.backup)),
+                )
+              : child!,
         ),
       ),
     );

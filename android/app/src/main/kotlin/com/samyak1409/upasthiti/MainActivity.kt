@@ -100,6 +100,14 @@ class MainActivity : FlutterActivity() {
             "listFiles" -> background(result) {
                 tree(call.argument("uri")!!)?.listFiles()?.mapNotNull { it.name } ?: emptyList<String>()
             }
+            "readFile" -> background(result) {
+                val file = tree(call.argument("uri")!!)?.findFile(call.argument("name")!!)
+                file?.let {
+                    contentResolver.openInputStream(it.uri).use { input ->
+                        (input ?: throw IllegalStateException("Could not open file")).readBytes()
+                    }
+                }
+            }
             "deleteFile" -> background(result) {
                 tree(call.argument("uri")!!)?.findFile(call.argument("name")!!)?.delete() ?: false
             }

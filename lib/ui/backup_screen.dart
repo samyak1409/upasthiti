@@ -9,6 +9,7 @@ import '../app.dart';
 import '../data/dates.dart';
 import '../services/backup.dart';
 import 'common.dart';
+import 'restore_prompt.dart';
 import 'theme.dart';
 
 class BackupScreen extends StatelessWidget {
@@ -33,7 +34,7 @@ class BackupScreen extends StatelessWidget {
                   child: Row(
                     children: [
                       Icon(
-                        ok ? Icons.cloud_done : Icons.warning_amber_rounded,
+                        ok ? Icons.check_circle : Icons.warning_amber_rounded,
                         size: 36,
                         color: ok ? presentColor : Colors.amber,
                       ),
@@ -83,7 +84,10 @@ class BackupScreen extends StatelessWidget {
                           ? 'Tap to change'
                           : 'Pick it once. Backups then happen by themselves.'),
                       onTap: () => guard(context, () async {
-                        await backup.chooseFolder();
+                        await backup.chooseFolder(
+                          onBackupFound: (found) =>
+                              offerFoundBackup(context, backup, found),
+                        );
                       }),
                     ),
                     const Divider(height: 1),
@@ -92,18 +96,22 @@ class BackupScreen extends StatelessWidget {
                           ? const SizedBox.square(
                               dimension: 24,
                               child: CircularProgressIndicator(strokeWidth: 2))
-                          : const Icon(Icons.backup_outlined),
+                          : const Icon(Icons.save_outlined),
                       title: const Text('Back up now'),
                       enabled: !s.running,
                       onTap: () async {
+                        if (!await backup.hasData()) {
+                          if (context.mounted) {
+                            showMessage(context, 'Nothing to back up yet.');
+                          }
+                          return;
+                        }
                         final done = await backup.backupNow();
                         if (context.mounted) {
                           showMessage(
                               context,
                               done
-                                  ? (s.hasFolder
-                                      ? 'Backed up'
-                                      : 'Saved on this phone only. Choose a folder to keep a copy outside the app.')
+                                  ? 'Backed up'
                                   : 'Backup failed. ${backup.status.value.lastError ?? ''}');
                         }
                       },
@@ -152,8 +160,7 @@ class BackupScreen extends StatelessWidget {
   Future<void> _share(BuildContext context) async {
     final repo = AppScope.of(context).repo;
     try {
-      if ((await repo.classes()).isEmpty &&
-          (await repo.classes(archived: true)).isEmpty) {
+      if (!await AppScope.of(context).backup.hasData()) {
         if (context.mounted) showMessage(context, 'Nothing to back up yet.');
         return;
       }
@@ -168,7 +175,7 @@ class BackupScreen extends StatelessWidget {
         subject: 'Upasthiti backup ${mediumDay(today())}',
       ));
     } catch (e) {
-      if (context.mounted) showMessage(context, 'Could not share backup: $e');
+      if (context.mounted) showMessage(context, 'Could not share backup. ${errorText(e)}');
     }
   }
 
@@ -189,7 +196,7 @@ class BackupScreen extends StatelessWidget {
     } catch (e) {
       if (context.mounted) {
         showMessage(context,
-            e is FormatException ? e.message : 'Restore failed: $e');
+            'Restore failed. ${errorText(e)}');
       }
     }
   }

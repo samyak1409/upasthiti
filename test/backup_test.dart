@@ -42,6 +42,8 @@ class FakeFolder implements BackupFolder {
   @override
   Future<void> delete(String uri, String name) async => files.remove(name);
   @override
+  Future<Uint8List?> read(String uri, String name) async => files[name];
+  @override
   Future<Uint8List?> pickFile() async => fileToPick;
 }
 
@@ -99,6 +101,12 @@ void main() {
     expect(folder.files[backupFileName(today())], same(real));
     expect(svc.status.value.lastBackupAt, isNull);
     expect(svc.status.value.running, isFalse);
+  });
+
+  test('hasData is false only for a completely empty app', () async {
+    expect(await svc.hasData(), isFalse);
+    await repo.addClass('X');
+    expect(await svc.hasData(), isTrue);
   });
 
   test('without a folder, backup still writes the local copy', () async {
@@ -194,6 +202,89 @@ void main() {
     await svc.saveToFolder('a.xlsx', Uint8List.fromList([1]));
     await svc.saveToFolder('a.xlsx', Uint8List.fromList([2]));
     expect(folder.files['a.xlsx'], [2]);
+  });
+
+  test('empty app: newest usable backup is offered before anything else',
+      () async {
+    // A real backup from an earlier day, a newer damaged one, a newer empty.
+    final other = await openTestRepo();
+    final cls = await other.addClass('Old class');
+    await other.addStudents(cls, ['A', 'B']);
+    final real = await encodeBackup(other, now: DateTime(2026, 12, 1, 9, 30));
+    await other.close();
+    folder.files[backupFileName(DateTime(2026, 12, 1))] = real;
+    folder.files[backupFileName(DateTime(2026, 12, 2))] =
+        Uint8List.fromList(utf8.encode('garbage'));
+    folder.files[backupFileName(DateTime(2026, 12, 3))] = encodeBackupData(
+        {'classes': [], 'students': [], 'attendance': []});
+
+    FoundBackup? offered;
+    await svc.chooseFolder(onBackupFound: (f) async {
+      offered = f;
+      // Nothing in the folder may have been touched yet.
+      expect(folder.files[backupFileName(DateTime(2026, 12, 1))], same(real));
+      expect(svc.status.value.needsFolder, isTrue);
+      await svc.restoreBytes(f.bytes);
+    });
+    expect(offered!.classes, 1);
+    expect(offered!.students, 2);
+    expect(offered!.createdAt, DateTime(2026, 12, 1, 9, 30));
+    expect((await repo.classes()).single.name, 'Old class');
+    expect(svc.status.value.needsFolder, isFalse);
+  });
+
+  test('app with data: no restore offer when choosing a folder', () async {
+    await repo.addClass('Mine');
+    final other = await openTestRepo();
+    await other.addClass('Theirs');
+    folder.files[backupFileName(DateTime(2026, 12, 1))] =
+        await encodeBackup(other);
+    await other.close();
+    var offered = false;
+    await svc.chooseFolder(onBackupFound: (_) async => offered = true);
+    expect(offered, isFalse);
+    expect((await repo.classes()).single.name, 'Mine');
+  });
+
+  test('restore refusal message is clear', () async {
+    final bad = encodeBackupData({
+      'classes': [
+        {'id': 1, 'name': 'X', 'archived': 0}
+      ],
+      'students': [
+        {'id': 1, 'class_id': 1, 'name': 'A', 'roll': 1, 'archived': 0},
+        {'id': 2, 'class_id': 1, 'name': 'B', 'roll': 1, 'archived': 0},
+      ],
+      'attendance': [],
+    });
+    await expectLater(
+        svc.restoreBytes(bad),
+        throwsA(isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            "Can't restore this backup. It has the same roll number twice "
+                'in a class. Nothing was changed.')));
+  });
+
+  test('restore refuses missing rolls and bad names with a clear reason',
+      () async {
+    Uint8List backupWith(Map<String, Object?> student) => encodeBackupData({
+          'classes': [
+            {'id': 1, 'name': 'X', 'archived': 0}
+          ],
+          'students': [
+            {'id': 1, 'class_id': 1, 'archived': 0, ...student}
+          ],
+          'attendance': [],
+        });
+    await expectLater(
+        svc.restoreBytes(backupWith({'name': 'A', 'roll': null})),
+        throwsA(isA<FormatException>().having((e) => e.message, 'message',
+            contains('missing or invalid roll numbers'))));
+    await expectLater(
+        svc.restoreBytes(backupWith({'name': '1 A', 'roll': 1})),
+        throwsA(isA<FormatException>().having(
+            (e) => e.message, 'message', contains('invalid student names'))));
   });
 
   test('cancelled pickers change nothing', () async {

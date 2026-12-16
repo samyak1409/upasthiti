@@ -1,34 +1,27 @@
-/// Parses a pasted list of students, one per line.
+/// Typed or pasted student names, one per line, in roll order.
 ///
-/// Accepted line formats (roll number is optional):
-///   `Aarav Sharma`
-///   `12 Aarav Sharma`   `12. Aarav Sharma`   `12) Aarav`   `12 - Aarav`
-///   `12, Aarav`         `12<TAB>Aarav`  (copied from Excel)
-///
-/// Lines without a roll number get the next number after the highest one
-/// seen so far (starting after [currentMaxRoll]). Blank lines are skipped.
-List<({String name, int? roll})> parseStudentList(String text,
-    {int currentMaxRoll = 0}) {
-  final withRoll = RegExp(r'^(\d{1,6})(?:\s*[.,):\-]\s*|\s+)(\S.*)$');
-  final result = <({String name, int? roll})>[];
-  var maxRoll = currentMaxRoll;
-  for (final raw in text.split(RegExp(r'\r?\n'))) {
-    final line = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
-    if (line.isEmpty) continue;
-    final m = withRoll.firstMatch(line);
-    final int roll;
-    final String name;
-    if (m != null) {
-      roll = int.parse(m.group(1)!);
-      name = m.group(2)!.trim();
-    } else {
-      roll = maxRoll + 1;
-      name = line;
-    }
-    // Skip lines that are only a number (e.g. a stray Excel cell).
-    if (name.isEmpty || RegExp(r'^[\d.,):\-\s]+$').hasMatch(name)) continue;
-    if (roll > maxRoll) maxRoll = roll;
-    result.add((name: name, roll: roll));
-  }
-  return result;
+/// Roll numbers are assigned by the app, so names must not start with a
+/// digit: a pasted numbered list ("1. Aarav") is shown as an error for the
+/// user to fix, never silently changed.
+library;
+
+/// The non-blank lines of [text], with spaces tidied.
+List<String> parseStudentNames(String text) => [
+      for (final raw in text.split(RegExp(r'\r?\n')))
+        if (raw.trim().isNotEmpty) raw.trim().replaceAll(RegExp(r'\s+'), ' '),
+    ];
+
+/// The problem with [name] as a student name, or null if it's fine.
+String? nameProblem(String name) {
+  final n = name.trim();
+  if (n.isEmpty) return 'Name is required.';
+  if (RegExp(r'^\d').hasMatch(n)) return "A name can't start with a number.";
+  return null;
 }
+
+/// Problems with a list of names, one message per bad line (empty = fine).
+List<String> nameProblems(List<String> names) => [
+      for (var i = 0; i < names.length; i++)
+        if (RegExp(r'^\d').hasMatch(names[i]))
+          'Line ${i + 1} starts with a number. Type names only.',
+    ];

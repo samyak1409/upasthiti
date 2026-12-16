@@ -68,7 +68,7 @@ class _HomeScreenState extends State<HomeScreen> {
               tooltip: 'Backup',
               icon: Badge(
                 isLabelVisible: !s.hasFolder || s.lastError != null,
-                child: const Icon(Icons.cloud_done_outlined),
+                child: const Icon(Icons.settings_backup_restore),
               ),
               onPressed: () => Navigator.push(context,
                   MaterialPageRoute(builder: (_) => const BackupScreen())),
@@ -103,12 +103,7 @@ class _HomeScreenState extends State<HomeScreen> {
             return EmptyState(
               icon: Icons.class_outlined,
               title: 'No classes yet',
-              message: 'Add a class, then add its students.',
-              action: FilledButton.icon(
-                onPressed: () => _addClass(context),
-                icon: const Icon(Icons.add),
-                label: const Text('Add class'),
-              ),
+              message: 'Tap "+ Class" below to add your first class.',
             );
           }
           return ListView(

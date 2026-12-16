@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app.dart';
 import '../data/repository.dart';
@@ -156,6 +157,8 @@ Future<bool> confirm(
   required String message,
   required String action,
   bool destructive = false,
+  Color? actionColor,
+  String cancel = 'Cancel',
 }) async {
   final scheme = Theme.of(context).colorScheme;
   final ok = await showDialog<bool>(
@@ -166,13 +169,17 @@ Future<bool> confirm(
       actions: [
         TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel')),
+            child: Text(cancel)),
         FilledButton(
-          style: destructive
+          style: actionColor != null
               ? FilledButton.styleFrom(
-                  backgroundColor: scheme.error,
-                  foregroundColor: scheme.onError)
-              : null,
+                  backgroundColor: actionColor,
+                  foregroundColor: const Color(0xFF0E0F12))
+              : destructive
+                  ? FilledButton.styleFrom(
+                      backgroundColor: scheme.error,
+                      foregroundColor: scheme.onError)
+                  : null,
           onPressed: () => Navigator.pop(context, true),
           child: Text(action),
         ),
@@ -200,7 +207,10 @@ Future<void> guard(BuildContext context, Future<void> Function() work) async {
   try {
     await work();
   } catch (e) {
-    if (context.mounted) showMessage(context, 'Could not save: $e');
+    if (!context.mounted) return;
+    // Rule messages (e.g. roll numbers) are complete sentences on their own.
+    showMessage(context,
+        e is FormatException ? e.message : 'Could not save. ${errorText(e)}');
   }
 }
 
@@ -241,4 +251,11 @@ class EmptyState extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A short, human message for an error (no technical exception dumps).
+String errorText(Object e) {
+  if (e is FormatException) return e.message;
+  if (e is PlatformException && (e.message ?? '').isNotEmpty) return e.message!;
+  return 'Please try again.';
 }

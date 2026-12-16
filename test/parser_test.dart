@@ -1,27 +1,39 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:upasthiti/data/repository.dart';
 import 'package:upasthiti/data/student_list_parser.dart';
 
+import 'helpers.dart';
+
 void main() {
-  test('names only get sequential rolls after current max', () {
-    final r = parseStudentList('Aarav Sharma\n\n  Diya   Patel  \n', currentMaxRoll: 5);
-    expect(r, [(name: 'Aarav Sharma', roll: 6), (name: 'Diya Patel', roll: 7)]);
+  test('one name per line, in order; blank lines skipped, spaces tidied', () {
+    expect(parseStudentNames('Aarav Sharma\r\n\n  Diya   Patel  \n'),
+        ['Aarav Sharma', 'Diya Patel']);
   });
 
-  test('explicit roll formats', () {
-    final r = parseStudentList(
-        '1 Aarav\n2. Diya\n3) Kabir\n4 - Meera\n5, Rohan\n6\tSara\n7:Tanvi');
-    expect(r.map((e) => e.roll), [1, 2, 3, 4, 5, 6, 7]);
-    expect(r.map((e) => e.name),
-        ['Aarav', 'Diya', 'Kabir', 'Meera', 'Rohan', 'Sara', 'Tanvi']);
+  test('a name may not start with a digit; nothing is changed silently', () {
+    expect(nameProblem('Aarav'), isNull);
+    expect(nameProblem('Aarav 2'), isNull);
+    expect(nameProblem('1. Aarav'), "A name can't start with a number.");
+    expect(nameProblem('3D Kumar'), "A name can't start with a number.");
+    expect(nameProblem('  '), 'Name is required.');
+
+    final names = parseStudentNames('Aarav\n2. Diya\nKabir\n4 Meera');
+    expect(names, ['Aarav', '2. Diya', 'Kabir', '4 Meera']); // kept as typed
+    expect(nameProblems(names), [
+      'Line 2 starts with a number. Type names only.',
+      'Line 4 starts with a number. Type names only.',
+    ]);
   });
 
-  test('mixed: auto roll continues after highest explicit roll', () {
-    final r = parseStudentList('10 A\nB\nC', currentMaxRoll: 2);
-    expect(r.map((e) => e.roll), [10, 11, 12]);
-  });
-
-  test('number-only lines are skipped; windows newlines ok', () {
-    final r = parseStudentList('12\r\n13.\r\nRiya\r\n');
-    expect(r, [(name: 'Riya', roll: 1)]);
+  test('the data layer rejects such names too', () async {
+    final Repository repo = await openTestRepo();
+    final c = await repo.addClass('X');
+    await expectLater(repo.addStudents(c, ['Ok', '1 Bad']), throwsFormatException);
+    await expectLater(repo.addStudent(c, '1 Bad'), throwsFormatException);
+    final a = await repo.addStudent(c, 'Ok');
+    await expectLater(
+        repo.updateStudent(a, name: '9 Bad', roll: 1), throwsFormatException);
+    expect((await repo.students(c)).single.name, 'Ok');
+    await repo.close();
   });
 }

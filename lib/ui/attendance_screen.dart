@@ -71,17 +71,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   void _write(Future<void> Function() op) {
     _writes = _writes.then((_) => op()).catchError((Object e) {
       if (!mounted) return;
-      showMessage(context, 'Could not save: $e');
+      showMessage(context, 'Could not save. ${errorText(e)}');
       _load(); // show what is really stored
     });
   }
 
-  /// A bulk action's Undo would also revert taps made after it, so any
-  /// individual change dismisses that Undo offer.
-  void _dropUndo() => ScaffoldMessenger.of(context).hideCurrentSnackBar();
-
   void _toggle(Student s) {
-    _dropUndo();
     // Unmarked -> Present -> Absent -> Present ...
     final next = _marks[s.id] == true ? false : true;
     setState(() => _marks[s.id] = next);
@@ -91,48 +86,43 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   void _clear(Student s) {
     if (!_marks.containsKey(s.id)) return;
-    _dropUndo();
     setState(() => _marks.remove(s.id));
     final key = dayKey(_date);
     _write(() => _repo.setMark(s.id, key, null));
   }
 
-  void _setAll(bool present) {
+  /// Marks every listed student present or absent. If that would change
+  /// marks already made, a confirmation dialog comes first, so nothing is
+  /// ever overwritten by a stray tap.
+  Future<void> _setAll(bool present) async {
     if (_students.isEmpty) return;
     final key = dayKey(_date);
-    final before = {for (final s in _students) s.id: _marks[s.id]};
-    if (before.values.every((v) => v == present)) return; // nothing changes
+    final current = [for (final s in _students) _marks[s.id]];
+    if (current.every((v) => v == present)) return; // nothing would change
+    final overwritten = current.where((v) => v != null && v != present).length;
+    if (overwritten > 0) {
+      final was = present ? 'absent' : 'present';
+      final now = present ? 'present' : 'absent';
+      final ok = await confirm(
+        context,
+        title: 'Mark everyone $now?',
+        message: overwritten == 1
+            ? '1 student marked $was will become $now.'
+            : '$overwritten students marked $was will become $now.',
+        action: 'Mark all $now',
+        // Same colour as the button that was tapped: green / red.
+        actionColor: present ? presentColor : absentColor,
+      );
+      if (!ok || !mounted || dayKey(_date) != key) return;
+    }
     final after = {for (final s in _students) s.id: present};
     setState(() => _marks = Map.of(after));
     _write(() => _repo.setMarks(key, after));
-    // Undo is only worth offering if some marks would be lost.
-    if (before.values.every((v) => v == null)) {
-      _dropUndo();
-      return;
-    }
-    showMessage(
-      context,
-      present ? 'Everyone marked present' : 'Everyone marked absent',
-      action: SnackBarAction(
-        label: 'Undo',
-        onPressed: () {
-          if (!mounted || dayKey(_date) != key) return;
-          setState(() {
-            _marks = {
-              for (final e in before.entries)
-                if (e.value != null) e.key: e.value!,
-            };
-          });
-          _write(() => _repo.setMarks(key, before));
-        },
-      ),
-    );
   }
 
   void _goTo(DateTime d) {
     final day = dateOnly(d);
     if (day.isAfter(today())) return;
-    _dropUndo();
     setState(() {
       _date = day;
       _loading = true;
@@ -191,12 +181,16 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                       _goTo(_date.subtract(const Duration(days: 1))),
                 ),
                 Expanded(
-                  child: TextButton.icon(
+                  child: TextButton(
                     onPressed: _pickDate,
-                    icon: const Icon(Icons.calendar_today_outlined, size: 18),
-                    label: Text(
-                      isToday ? 'Today · ${longDay(_date)}' : longDay(_date),
-                      style: t.textTheme.titleSmall,
+                    // Shrinks instead of overflowing on narrow screens or
+                    // with a large system font.
+                    child: _FitRow(
+                      icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                      text: Text(
+                        isToday ? 'Today · ${longDay(_date)}' : longDay(_date),
+                        style: t.textTheme.titleSmall,
+                      ),
                     ),
                   ),
                 ),
@@ -216,28 +210,28 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
             child: Row(
               children: [
                 Expanded(
-                  child: FilledButton.tonalIcon(
+                  child: FilledButton.tonal(
                     style: FilledButton.styleFrom(
                       foregroundColor: presentColor,
                       backgroundColor: presentColor.withValues(alpha: 0.14),
                       minimumSize: const Size.fromHeight(48),
                     ),
                     onPressed: _students.isEmpty ? null : () => _setAll(true),
-                    icon: const Icon(Icons.done_all),
-                    label: const Text('All present'),
+                    child: const _FitRow(
+                        icon: Icon(Icons.done_all), text: Text('All present')),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: FilledButton.tonalIcon(
+                  child: FilledButton.tonal(
                     style: FilledButton.styleFrom(
                       foregroundColor: absentColor,
                       backgroundColor: absentColor.withValues(alpha: 0.14),
                       minimumSize: const Size.fromHeight(48),
                     ),
                     onPressed: _students.isEmpty ? null : () => _setAll(false),
-                    icon: const Icon(Icons.remove_done),
-                    label: const Text('All absent'),
+                    child: const _FitRow(
+                        icon: Icon(Icons.remove_done), text: Text('All absent')),
                   ),
                 ),
               ],
@@ -245,12 +239,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Row(
+            child: Wrap(
+              spacing: 16,
+              runSpacing: 4,
               children: [
                 _Count(label: 'Present', value: present, color: presentColor),
-                const SizedBox(width: 16),
                 _Count(label: 'Absent', value: absent, color: absentColor),
-                const SizedBox(width: 16),
                 _Count(
                   label: 'Not marked',
                   value: unmarked,
@@ -360,6 +354,25 @@ class _MarkPill extends StatelessWidget {
       child: Text(text,
           style: TextStyle(
               color: color, fontWeight: FontWeight.w800, fontSize: 16)),
+    );
+  }
+}
+
+/// Icon + text on one line that scales down to fit instead of overflowing.
+class _FitRow extends StatelessWidget {
+  const _FitRow({required this.icon, required this.text});
+
+  final Widget icon;
+  final Widget text;
+
+  @override
+  Widget build(BuildContext context) {
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [icon, const SizedBox(width: 8), text],
+      ),
     );
   }
 }

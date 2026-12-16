@@ -14,14 +14,15 @@ Built so that one teacher's attendance records never depend on someone else's ap
 ## Features
 
 - **Multiple classes.** Add, rename, archive and restore classes.
-- **Students.** Add them one by one or paste a whole list (`1 Aarav Sharma` per line; roll numbers are optional).
+- **Students.** One **Add students** button: type or paste names, one per line, in roll order. The app numbers them from the next free roll number. A name can't start with a digit, so a pasted numbered list (`1. Aarav`) is flagged for you to fix, never changed silently. Every student has a roll number, 1–999, unique among the class's current students; tap a student to edit their name or roll number.
   Removing a student hides them from daily marking but **keeps their past attendance**. You can restore them later, or delete them permanently from the "Removed students" section.
 - **Day-wise attendance.** Opens on today; use the arrows or the calendar to fill in past days (future days are blocked).
   Students start *unmarked*. Tapping a student toggles them between **P** and **A**; a long press clears the mark.
 - **All present / All absent** buttons. Mark the majority in one tap, then fix the few exceptions.
-  Undo is offered only when the tap overwrote existing marks. Undo messages close by themselves after 5 seconds and when you leave the screen.
+  If the tap would change marks already made, a short confirmation dialog appears first; on an unmarked day it applies straight away.
 - **Saved instantly.** Every tap is written to the on-device database right away, so there is no Save button and nothing to lose.
 - **Backup folder first.** On first launch the app asks for a backup folder and can't be used until one is chosen. If that folder later disappears or access is lost, the app asks again.
+  If the app has no data yet and the chosen folder already holds a backup (reinstall, new phone), it offers to restore the newest usable one right away.
 - **Excel export.** Pick a From–To range (or This month, Last month, or Session from 1 April) and the classes to include.
   **Download Excel** saves straight into the backup folder (**Save directly to backup folder**, on by default). Untick it to get Android's "Save as" screen instead, which starts in the backup folder.
   A file with the same name is replaced. **Share** sends the file straight to WhatsApp, Gmail and similar apps.

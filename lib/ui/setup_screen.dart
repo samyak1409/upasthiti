@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../services/backup.dart';
+import 'common.dart';
+import 'restore_prompt.dart';
 
 /// Shown instead of the app until a working backup folder is chosen:
 /// on first launch, and again whenever the chosen folder stops working
@@ -24,14 +26,17 @@ class _SetupScreenState extends State<SetupScreen> {
       _error = null;
     });
     try {
-      final picked = await widget.backup.chooseFolder();
+      final picked = await widget.backup.chooseFolder(
+        onBackupFound: (found) =>
+            offerFoundBackup(context, widget.backup, found),
+      );
       if (!mounted) return;
       if (picked && widget.backup.status.value.needsFolder) {
         setState(() => _error =
             'Upasthiti cannot save files in that folder. Please choose another one.');
       }
     } catch (e) {
-      if (mounted) setState(() => _error = 'Could not use that folder: $e');
+      if (mounted) setState(() => _error = 'Could not use that folder. ${errorText(e)}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
