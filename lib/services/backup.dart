@@ -19,6 +19,13 @@ final RegExp backupNamePattern =
 
 String backupFileName(DateTime day) => 'upasthiti-backup-${dayKey(day)}.json';
 
+/// Safety copy written before a restore. Not matched by [backupNamePattern],
+/// so it is never pruned or offered automatically.
+String beforeRestoreFileName(DateTime t) =>
+    'upasthiti-before-restore-${dayKey(t)}-'
+    '${t.hour.toString().padLeft(2, '0')}${t.minute.toString().padLeft(2, '0')}'
+    '${t.second.toString().padLeft(2, '0')}.json';
+
 /// Serialises all data to backup JSON bytes.
 Future<Uint8List> encodeBackup(Repository repo, {DateTime? now}) async =>
     encodeBackupData(await repo.dump(), now: now);
@@ -423,11 +430,28 @@ class BackupService {
     return true;
   }
 
+  /// Replaces all data with the backup in [bytes]. If the app has data, a
+  /// copy of it is saved first, both privately and as
+  /// `upasthiti-before-restore-<date>-<time>.json` in the backup folder, so
+  /// restoring the wrong file can be undone with "Restore from backup file"
+  /// (automatic backups would otherwise overwrite today's file with it).
   Future<void> restoreBytes(List<int> bytes) async {
     final data = decodeBackup(bytes);
-    final current = await encodeBackup(repo);
-    await _writeLocal(
-        'before-restore-${DateTime.now().millisecondsSinceEpoch}.json', current);
+    final currentData = await repo.dump();
+    if (!_isEmpty(currentData)) {
+      final now = DateTime.now();
+      final current = encodeBackupData(currentData, now: now);
+      await _writeLocal(
+          'before-restore-${now.millisecondsSinceEpoch}.json', current);
+      final uri = status.value.folderUri;
+      if (uri != null) {
+        try {
+          await folder.write(uri, beforeRestoreFileName(now), current);
+        } catch (_) {
+          // The private copy above still exists; don't block the restore.
+        }
+      }
+    }
     try {
       await repo.replaceAll(data);
     } on FormatException catch (e) {

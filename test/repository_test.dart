@@ -159,4 +159,22 @@ void main() {
     expect(await repo.getMeta('k'), 'v');
     expect(n, 3);
   });
+
+  test('class names: unique among current classes, ignoring case', () async {
+    final a = await repo.addClass('11-A Maths');
+    await expectLater(repo.addClass('11-a maths'), throwsFormatException);
+    await expectLater(repo.addClass('  '), throwsFormatException);
+    final b = await repo.addClass('12-B Maths');
+    await expectLater(repo.renameClass(b, '11-A MATHS'), throwsFormatException);
+    await repo.renameClass(a, '11-A Maths'); // own name is fine
+
+    // An archived class doesn't block the name; restoring it then does.
+    await repo.setClassArchived(a, true);
+    final c = await repo.addClass('11-A Maths');
+    await expectLater(repo.setClassArchived(a, false), throwsFormatException);
+    await repo.renameClass(c, '11-A Maths 2027');
+    await repo.setClassArchived(a, false);
+    expect(await repo.classNamesInUse(),
+        {'11-a maths', '12-b maths', '11-a maths 2027'});
+  });
 }

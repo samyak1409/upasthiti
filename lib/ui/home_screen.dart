@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../data/dates.dart';
 import '../data/models.dart';
+import '../data/repository.dart';
 import '../services/backup.dart';
 import 'archived_classes_screen.dart';
 import 'attendance_screen.dart';
@@ -38,8 +39,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _addClass(BuildContext context) async {
     final repo = AppScope.of(context).repo;
+    final inUse = await repo.classNamesInUse();
+    if (!context.mounted) return;
     final name = await askText(context,
-        title: 'New class', label: 'Class name (e.g. 11-A Maths)', action: 'Add');
+        title: 'New class',
+        label: 'Class name (e.g. 11-A Maths)',
+        action: 'Add',
+        validate: (t) => Repository.classNameProblem(t, inUse));
     if (name == null || !context.mounted) return;
     int? id;
     await guard(context, () async => id = await repo.addClass(name));
@@ -140,8 +146,13 @@ class _ClassCard extends StatelessWidget {
         await Navigator.push(context,
             MaterialPageRoute(builder: (_) => StudentsScreen(classId: cls.id)));
       case 'rename':
+        final inUse = await repo.classNamesInUse(exceptId: cls.id);
+        if (!context.mounted) return;
         final name = await askText(context,
-            title: 'Rename class', label: 'Class name', initial: cls.name);
+            title: 'Rename class',
+            label: 'Class name',
+            initial: cls.name,
+            validate: (t) => Repository.classNameProblem(t, inUse));
         if (name != null && context.mounted) {
           await guard(context, () => repo.renameClass(cls.id, name));
         }

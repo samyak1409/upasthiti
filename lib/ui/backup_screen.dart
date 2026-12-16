@@ -143,6 +143,9 @@ class BackupScreen extends StatelessWidget {
                 '• The folder is on this phone. To be safe even if the phone '
                 'is lost, use "Share latest backup" now and then to send a '
                 'copy to Google Drive or email.\n'
+                '• Before a restore, the data in the app is saved there as '
+                '"upasthiti-before-restore-….json", in case the wrong file '
+                'was picked.\n'
                 '• Files in that folder are not deleted if the app is '
                 'uninstalled. To move to a new phone, install the app and '
                 'use "Restore from backup file".',

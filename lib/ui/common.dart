@@ -85,11 +85,16 @@ Future<String?> askText(
   required String label,
   String initial = '',
   String action = 'Save',
+  String? Function(String text)? validate,
 }) {
   return showDialog<String>(
     context: context,
     builder: (context) => _TextDialog(
-        title: title, label: label, initial: initial, action: action),
+        title: title,
+        label: label,
+        initial: initial,
+        action: action,
+        validate: validate),
   );
 }
 
@@ -99,9 +104,13 @@ class _TextDialog extends StatefulWidget {
     required this.label,
     required this.initial,
     required this.action,
+    this.validate,
   });
 
   final String title, label, initial, action;
+
+  /// Returns an error to show under the field (and block saving), or null.
+  final String? Function(String text)? validate;
 
   @override
   State<_TextDialog> createState() => _TextDialogState();
@@ -117,22 +126,33 @@ class _TextDialogState extends State<_TextDialog> {
     super.dispose();
   }
 
+  String? get _error =>
+      _c.text.trim().isEmpty ? null : widget.validate?.call(_c.text);
+
+  bool get _canSubmit => _c.text.trim().isNotEmpty && _error == null;
+
   void _submit() {
-    final v = _c.text.trim();
-    if (v.isEmpty) return;
-    Navigator.pop(context, v);
+    if (!_canSubmit) return;
+    Navigator.pop(context, _c.text.trim());
   }
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text(widget.title),
-      content: TextField(
-        controller: _c,
-        autofocus: true,
-        textCapitalization: TextCapitalization.words,
-        decoration: InputDecoration(labelText: widget.label),
-        onSubmitted: (_) => _submit(),
+      content: ListenableBuilder(
+        listenable: _c,
+        builder: (context, _) => TextField(
+          controller: _c,
+          autofocus: true,
+          textCapitalization: TextCapitalization.words,
+          decoration: InputDecoration(
+            labelText: widget.label,
+            errorText: _error,
+            errorMaxLines: 2,
+          ),
+          onSubmitted: (_) => _submit(),
+        ),
       ),
       actions: [
         TextButton(
@@ -141,7 +161,7 @@ class _TextDialogState extends State<_TextDialog> {
         ListenableBuilder(
           listenable: _c,
           builder: (context, _) => FilledButton(
-            onPressed: _c.text.trim().isEmpty ? null : _submit,
+            onPressed: _canSubmit ? _submit : null,
             child: Text(widget.action),
           ),
         ),

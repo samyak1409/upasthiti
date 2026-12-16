@@ -13,9 +13,9 @@ Built so that one teacher's attendance records never depend on someone else's ap
 
 ## Features
 
-- **Multiple classes.** Add, rename, archive and restore classes.
+- **Multiple classes.** Add, rename, archive and restore classes. Two current classes can't have the same name.
 - **Students.** One **Add students** button: type or paste names, one per line, in roll order. The app numbers them from the next free roll number. A name can't start with a digit, so a pasted numbered list (`1. Aarav`) is flagged for you to fix, never changed silently. Every student has a roll number, 1–999, unique among the class's current students; tap a student to edit their name or roll number.
-  Removing a student hides them from daily marking but **keeps their past attendance**. You can restore them later, or delete them permanently from the "Removed students" section.
+  Removing a student (after a short confirmation) hides them from daily marking but **keeps their past attendance**. You can restore them later, or delete them permanently from the "Removed students" section.
 - **Day-wise attendance.** Opens on today; use the arrows or the calendar to fill in past days (future days are blocked).
   Students start *unmarked*. Tapping a student toggles them between **P** and **A**; a long press clears the mark.
 - **All present / All absent** buttons. Mark the majority in one tap, then fix the few exceptions.
@@ -29,7 +29,7 @@ Built so that one teacher's attendance records never depend on someone else's ap
   You get a register-style `.xlsx` with one sheet per class: students as rows, dates as columns (P/A), then Present / Absent / Days / %, and a per-day "Present" count.
   Only days on which attendance was taken become columns.
 - **Automatic backup.** After every change, the app writes
-  `upasthiti-backup-YYYY-MM-DD.json` there and keeps the last 30 days that had changes. **Share latest backup** sends a fresh copy to Google Drive, email or WhatsApp, which protects against losing the phone. Restoring from such a file moves everything to a new phone.
+  `upasthiti-backup-YYYY-MM-DD.json` there and keeps the last 30 days that had changes. Before a restore, the app's current data is saved in the folder as `upasthiti-before-restore-….json`, so picking the wrong file can be undone. **Share latest backup** sends a fresh copy to Google Drive, email or WhatsApp, which protects against losing the phone. Restoring from such a file moves everything to a new phone.
   A private copy is also kept inside the app, and Android's own app backup includes the database.
 - Dark UI, no internet permission, no accounts, no ads, no analytics.
 

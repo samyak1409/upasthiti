@@ -19,7 +19,7 @@ void main() {
   test('register grid with totals, one sheet per class', () async {
     final repo = await openTestRepo();
     final c1 = await repo.addClass('11-A Maths');
-    final c2 = await repo.addClass('11-A Maths'); // duplicate name
+    final c2 = await repo.addClass('11/A Maths'); // same sheet name once made safe
     final a = await repo.addStudent(c1, 'Aarav', roll: 1);
     final b = await repo.addStudent(c1, 'Bela', roll: 2);
     final gone = await repo.addStudent(c1, 'Chetan', roll: 3);

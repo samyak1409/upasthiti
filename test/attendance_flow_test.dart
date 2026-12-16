@@ -133,6 +133,22 @@ void main() {
     expect(save().onPressed, isNull);
     await tester.tap(find.text('Cancel'));
     await settle();
+
+    // Removing asks first; Cancel keeps the student.
+    final removeRiya = find.descendant(
+        of: find.widgetWithText(ListTile, 'Riya'),
+        matching: find.byTooltip('Remove from class'));
+    await tester.tap(removeRiya);
+    await settle();
+    expect(find.text('Remove Riya?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await settle();
+    expect(find.text('Removed students (1)'), findsNothing);
+    await tester.tap(removeRiya);
+    await settle();
+    await tester.tap(find.text('Remove'));
+    await settle();
+    expect(find.text('Removed students (1)'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pageBack();
     await settle();
@@ -152,7 +168,7 @@ void main() {
     // Back on home, today's status reflects it.
     await tester.pageBack();
     await settle();
-    expect(find.textContaining('Incomplete · 2 of 4 marked'), findsOneWidget);
+    expect(find.textContaining('Incomplete · 2 of 3 marked'), findsOneWidget);
 
     backup.dispose();
     await tester.runAsync(repo.close);

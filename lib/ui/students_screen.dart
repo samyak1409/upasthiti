@@ -102,18 +102,15 @@ class StudentsScreen extends StatelessWidget {
                     tooltip: 'Remove from class',
                     icon: const Icon(Icons.person_remove_outlined),
                     onPressed: () async {
-                      await guard(context,
-                          () => repo.setStudentArchived(s.id, true));
-                      if (!context.mounted) return;
-                      showMessage(
-                        context,
-                        '${s.name} removed. Past attendance is kept.',
-                        action: SnackBarAction(
-                          label: 'Undo',
-                          onPressed: () => guard(
-                              context, () => repo.setStudentArchived(s.id, false)),
-                        ),
-                      );
+                      final ok = await confirm(context,
+                          title: 'Remove ${s.name}?',
+                          message: 'Their past attendance is kept. You can '
+                              'restore them from "Removed students".',
+                          action: 'Remove');
+                      if (ok && context.mounted) {
+                        await guard(context,
+                            () => repo.setStudentArchived(s.id, true));
+                      }
                     },
                   ),
                 ),

@@ -87,21 +87,72 @@ class Repository extends ChangeNotifier {
     return rows.isEmpty ? null : _classFromRow(rows.first);
   }
 
+  /// Names of current (not archived) classes, lower-cased, so two current
+  /// classes can never look the same. [exceptId] leaves one class out.
+  Future<Set<String>> classNamesInUse({int? exceptId}) =>
+      _classNamesInUse(_db, exceptId: exceptId);
+
+  static Future<Set<String>> _classNamesInUse(DatabaseExecutor db,
+      {int? exceptId}) async {
+    final rows = await db.query('classes',
+        columns: ['name'],
+        where: 'archived = 0 AND id != ?',
+        whereArgs: [exceptId ?? -1]);
+    return {for (final r in rows) (r['name'] as String).toLowerCase()};
+  }
+
+  /// The problem with [name] as a current class's name, or null if fine.
+  static String? classNameProblem(String name, Set<String> inUse) {
+    final n = _clean(name);
+    if (n.isEmpty) return 'Class name is required.';
+    if (inUse.contains(n.toLowerCase())) return 'A class with this name exists.';
+    return null;
+  }
+
+  static Future<void> _checkClassName(DatabaseExecutor db, String name,
+      {int? exceptId}) async {
+    final p =
+        classNameProblem(name, await _classNamesInUse(db, exceptId: exceptId));
+    if (p != null) throw FormatException(p);
+  }
+
   Future<int> addClass(String name) async {
-    final id = await _db.insert('classes', {'name': _clean(name)});
+    late int id;
+    await _db.transaction((txn) async {
+      await _checkClassName(txn, name);
+      id = await txn.insert('classes', {'name': _clean(name)});
+    });
     notifyListeners();
     return id;
   }
 
   Future<void> renameClass(int id, String name) async {
-    await _db.update('classes', {'name': _clean(name)},
-        where: 'id = ?', whereArgs: [id]);
+    await _db.transaction((txn) async {
+      await _checkClassName(txn, name, exceptId: id);
+      await txn.update('classes', {'name': _clean(name)},
+          where: 'id = ?', whereArgs: [id]);
+    });
     notifyListeners();
   }
 
+  /// Restoring (archived = false) fails with a [FormatException] if a
+  /// current class already has the same name.
   Future<void> setClassArchived(int id, bool archived) async {
-    await _db.update('classes', {'archived': archived ? 1 : 0},
-        where: 'id = ?', whereArgs: [id]);
+    await _db.transaction((txn) async {
+      if (!archived) {
+        final rows = await txn.query('classes',
+            columns: ['name'], where: 'id = ?', whereArgs: [id]);
+        if (rows.isEmpty) return;
+        final name = rows.first['name'] as String;
+        if ((await _classNamesInUse(txn, exceptId: id))
+            .contains(name.toLowerCase())) {
+          throw const FormatException(
+              'A current class has the same name. Rename it first.');
+        }
+      }
+      await txn.update('classes', {'archived': archived ? 1 : 0},
+          where: 'id = ?', whereArgs: [id]);
+    });
     notifyListeners();
   }
 

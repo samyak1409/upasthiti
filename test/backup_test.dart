@@ -287,6 +287,25 @@ void main() {
             (e) => e.message, 'message', contains('invalid student names'))));
   });
 
+  test('restoring keeps a copy of the current data in the folder', () async {
+    await svc.chooseFolder();
+    await repo.addClass('Current');
+    final other = await openTestRepo();
+    await other.addClass('Other');
+    final otherBytes = await encodeBackup(other);
+    await other.close();
+
+    await svc.restoreBytes(otherBytes);
+    final copies = folder.files.keys
+        .where((n) => n.startsWith('upasthiti-before-restore-'))
+        .toList();
+    expect(copies, hasLength(1));
+    expect(backupNamePattern.hasMatch(copies.single), isFalse); // never pruned
+    final saved = decodeBackup(folder.files[copies.single]!);
+    expect((saved['classes'] as List).single['name'], 'Current');
+    expect((await repo.classes()).single.name, 'Other');
+  });
+
   test('cancelled pickers change nothing', () async {
     folder.fileToPick = null;
     expect(await svc.restoreFromPickedFile(), isFalse);
