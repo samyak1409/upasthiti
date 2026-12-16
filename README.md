@@ -28,7 +28,7 @@ Built so that one teacher's attendance records never depend on someone else's ap
   You get a register-style `.xlsx` with one sheet per class: students as rows, dates as columns (P/A), then Present / Absent / Days / %, and a per-day "Present" count.
   Only days on which attendance was taken become columns.
 - **Automatic backup.** After every change, the app writes
-  `upasthiti-backup-YYYY-MM-DD.json` there and keeps the last 30 days. Restoring from such a file moves everything to a new phone.
+  `upasthiti-backup-YYYY-MM-DD.json` there and keeps the last 30 days that had changes. **Share latest backup** sends a fresh copy to Google Drive, email or WhatsApp, which protects against losing the phone. Restoring from such a file moves everything to a new phone.
   A private copy is also kept inside the app, and Android's own app backup includes the database.
 - Dark UI, no internet permission, no accounts, no ads, no analytics.
 

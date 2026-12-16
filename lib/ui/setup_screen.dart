@@ -64,9 +64,8 @@ class _SetupScreenState extends State<SetupScreen> {
                     : 'First, choose a folder where Upasthiti keeps automatic '
                         'backups of your attendance. Excel files you download '
                         'can be saved there too.\n\n'
-                        'Tip: a folder that syncs to Google Drive keeps your data '
-                        'safe even if the phone is lost. You can also create a '
-                        'new folder, e.g. "Upasthiti".',
+                        'Tip: create a new folder, e.g. "Upasthiti", so all its '
+                        'files stay together.',
                 style: t.textTheme.bodyLarge
                     ?.copyWith(color: t.colorScheme.onSurfaceVariant, height: 1.4),
               ),

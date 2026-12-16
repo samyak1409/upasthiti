@@ -20,12 +20,15 @@ final RegExp backupNamePattern =
 String backupFileName(DateTime day) => 'upasthiti-backup-${dayKey(day)}.json';
 
 /// Serialises all data to backup JSON bytes.
-Future<Uint8List> encodeBackup(Repository repo, {DateTime? now}) async {
+Future<Uint8List> encodeBackup(Repository repo, {DateTime? now}) async =>
+    encodeBackupData(await repo.dump(), now: now);
+
+Uint8List encodeBackupData(Map<String, Object?> data, {DateTime? now}) {
   final doc = {
     'app': backupApp,
     'format': backupFormat,
     'createdAt': (now ?? DateTime.now()).toIso8601String(),
-    'data': await repo.dump(),
+    'data': data,
   };
   return Uint8List.fromList(
       utf8.encode(const JsonEncoder.withIndent(' ').convert(doc)));
@@ -277,27 +280,35 @@ class BackupService {
       await _inFlight;
     }
     var ok = false;
+    var wrote = false;
     final run = () async {
       _dirty = false;
       status.value = status.value.copyWith(running: true);
       String? error;
       try {
-        final bytes = await encodeBackup(repo);
-        await _writeLocal('latest.json', bytes);
-        final uri = status.value.folderUri;
-        if (uri != null) {
-          await folder.write(uri, backupFileName(today()), bytes);
-          await _prune(uri);
+        final data = await repo.dump();
+        // Never write a backup of an empty app. It holds nothing worth
+        // keeping and would overwrite today's real backup, e.g. right after
+        // a reinstall when the old folder is chosen again to restore from.
+        if (!_isEmpty(data)) {
+          final bytes = encodeBackupData(data);
+          await _writeLocal('latest.json', bytes);
+          final uri = status.value.folderUri;
+          if (uri != null) {
+            await folder.write(uri, backupFileName(today()), bytes);
+            await _prune(uri);
+          }
+          wrote = true;
         }
         ok = true;
       } catch (e) {
         error = 'Last backup failed: ${_message(e)}';
       }
       final now = DateTime.now();
-      if (ok) await repo.setMeta(_kLast, now.toIso8601String());
+      if (wrote) await repo.setMeta(_kLast, now.toIso8601String());
       await repo.setMeta(_kError, error);
       status.value = status.value.copyWith(
-        lastBackupAt: ok ? now : null,
+        lastBackupAt: wrote ? now : null,
         lastError: error,
         clearError: error == null,
         running: false,
@@ -312,6 +323,11 @@ class BackupService {
     }
     return ok;
   }
+
+  static bool _isEmpty(Map<String, Object?> data) =>
+      (data['classes'] as List).isEmpty &&
+      (data['students'] as List).isEmpty &&
+      (data['attendance'] as List).isEmpty;
 
   Future<void> _prune(String uri) async {
     final names = (await folder.list(uri))

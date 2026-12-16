@@ -1,7 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../app.dart';
+import '../data/dates.dart';
 import '../services/backup.dart';
 import 'common.dart';
 import 'theme.dart';
@@ -105,6 +110,14 @@ class BackupScreen extends StatelessWidget {
                     ),
                     const Divider(height: 1),
                     ListTile(
+                      leading: const Icon(Icons.share_outlined),
+                      title: const Text('Share latest backup'),
+                      subtitle: const Text(
+                          'Send a copy to Google Drive, WhatsApp, email…'),
+                      onTap: () => _share(context),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
                       leading: const Icon(Icons.restore),
                       title: const Text('Restore from backup file'),
                       subtitle: const Text('Replaces all data in the app'),
@@ -118,10 +131,10 @@ class BackupScreen extends StatelessWidget {
                 'How it works\n'
                 '• After every change, the app saves a backup file named '
                 '"upasthiti-backup-<date>.json" into the folder you chose. '
-                'The last $keepBackups days are kept.\n'
-                '• Choose a folder that is synced to Google Drive (or any '
-                'folder you copy off the phone now and then), so the data '
-                'survives even if the phone is lost.\n'
+                'Backups from the last $keepBackups days with changes are kept.\n'
+                '• The folder is on this phone. To be safe even if the phone '
+                'is lost, use "Share latest backup" now and then to send a '
+                'copy to Google Drive or email.\n'
                 '• Files in that folder are not deleted if the app is '
                 'uninstalled. To move to a new phone, install the app and '
                 'use "Restore from backup file".',
@@ -133,6 +146,30 @@ class BackupScreen extends StatelessWidget {
         },
       ),
     );
+  }
+
+  /// Shares a backup of the current data (always fresh, not a stale file).
+  Future<void> _share(BuildContext context) async {
+    final repo = AppScope.of(context).repo;
+    try {
+      if ((await repo.classes()).isEmpty &&
+          (await repo.classes(archived: true)).isEmpty) {
+        if (context.mounted) showMessage(context, 'Nothing to back up yet.');
+        return;
+      }
+      final bytes = await encodeBackup(repo);
+      final dir = Directory('${(await getTemporaryDirectory()).path}/share');
+      if (await dir.exists()) await dir.delete(recursive: true);
+      await dir.create(recursive: true);
+      final file = File('${dir.path}/${backupFileName(today())}');
+      await file.writeAsBytes(bytes, flush: true);
+      await SharePlus.instance.share(ShareParams(
+        files: [XFile(file.path, mimeType: 'application/json')],
+        subject: 'Upasthiti backup ${mediumDay(today())}',
+      ));
+    } catch (e) {
+      if (context.mounted) showMessage(context, 'Could not share backup: $e');
+    }
   }
 
   Future<void> _restore(BuildContext context) async {

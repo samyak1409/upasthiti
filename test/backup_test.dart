@@ -64,6 +64,7 @@ void main() {
   });
 
   tearDown(() async {
+    await svc.flush(); // let any pending automatic backup finish first
     svc.dispose();
     await repo.close();
     await tmp.delete(recursive: true);
@@ -75,7 +76,11 @@ void main() {
     final c = await repo.addClass('X');
     final a = await repo.addStudent(c, 'A');
     await repo.setMark(a, '2026-12-16', true);
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    // Poll: the debounced backup runs a moment later (slower under load).
+    for (var i = 0; i < 100 && svc.status.value.lastBackupAt == null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    await svc.flush();
 
     final bytes = folder.files[backupFileName(today())]!;
     final data = decodeBackup(bytes);
@@ -83,6 +88,17 @@ void main() {
     expect(File('${tmp.path}/latest.json').existsSync(), isTrue);
     expect(svc.status.value.lastBackupAt, isNotNull);
     expect(svc.status.value.lastError, isNull);
+  });
+
+  test('an empty app never overwrites an existing backup', () async {
+    // e.g. reinstall, then choose the old folder to restore from.
+    final real = Uint8List.fromList([1, 2, 3]);
+    folder.files[backupFileName(today())] = real;
+    await svc.chooseFolder();
+    expect(await svc.backupNow(), isTrue);
+    expect(folder.files[backupFileName(today())], same(real));
+    expect(svc.status.value.lastBackupAt, isNull);
+    expect(svc.status.value.running, isFalse);
   });
 
   test('without a folder, backup still writes the local copy', () async {
@@ -93,6 +109,7 @@ void main() {
   });
 
   test('failure is reported, never thrown', () async {
+    await repo.addClass('X');
     await svc.chooseFolder();
     folder.failWrites = true;
     expect(await svc.backupNow(), isFalse);
@@ -103,6 +120,7 @@ void main() {
   });
 
   test('keeps only the newest $keepBackups daily files, ignores others', () async {
+    await repo.addClass('X');
     await svc.chooseFolder();
     for (var i = 1; i <= 40; i++) {
       folder.files[backupFileName(DateTime(2025, 1, i))] = Uint8List(0);
@@ -162,6 +180,7 @@ void main() {
 
   test('a failed backup re-checks access and blocks if the folder is gone',
       () async {
+    await repo.addClass('X');
     await svc.chooseFolder();
     folder.failWrites = true;
     folder.accessible = false;
