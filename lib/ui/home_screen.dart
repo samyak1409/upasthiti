@@ -12,8 +12,29 @@ import 'export_screen.dart';
 import 'students_screen.dart';
 import 'theme.dart';
 
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  // When the app is left open overnight, "today" must roll over on resume.
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(
+        onResume: () => mounted ? setState(() {}) : null);
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
 
   Future<void> _addClass(BuildContext context) async {
     final repo = AppScope.of(context).repo;

@@ -57,8 +57,9 @@ class MainActivity : FlutterActivity() {
                 val bytes: ByteArray = call.argument("bytes")!!
                 val dir = tree(uri) ?: throw IllegalStateException("Backup folder not found")
                 if (!hasAccess(uri)) throw IllegalStateException("No access to backup folder")
+                // octet-stream: providers never append or alter the extension.
                 val file = dir.findFile(name)
-                    ?: dir.createFile("application/json", name)
+                    ?: dir.createFile("application/octet-stream", name)
                     ?: throw IllegalStateException("Could not create $name")
                 // "wt" = write + truncate, so an older, longer file is fully replaced.
                 contentResolver.openOutputStream(file.uri, "wt").use { out ->

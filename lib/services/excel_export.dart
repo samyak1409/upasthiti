@@ -44,7 +44,7 @@ List<int> buildWorkbook(List<ClassReport> reports, DateTime from, DateTime to) {
   for (var i = 0; i < reports.length; i++) {
     final r = reports[i];
     final name = sheetNames[i];
-    if (i == 0) {
+    if (i == 0 && name != defaultSheet) {
       excel.rename(defaultSheet, name);
     }
     final sheet = excel[name];
@@ -63,7 +63,10 @@ List<int> buildWorkbook(List<ClassReport> reports, DateTime from, DateTime to) {
     put(0, headerRow, TextCellValue('Roll'), headerStyle);
     put(1, headerRow, TextCellValue('Name'), headerLeft);
     for (var j = 0; j < d; j++) {
-      put(2 + j, headerRow, TextCellValue(shortDay(parseDayKey(r.dates[j]))),
+      final day = parseDayKey(r.dates[j]);
+      // Add the year when the period crosses a year (e.g. Apr–Mar session).
+      put(2 + j, headerRow,
+          TextCellValue(from.year == to.year ? shortDay(day) : shortDayYear(day)),
           headerStyle);
     }
     final totalsCol = 2 + d;

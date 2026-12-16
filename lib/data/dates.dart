@@ -27,3 +27,6 @@ String shortDay(DateTime d) => DateFormat('d MMM').format(d);
 
 /// "16 Dec 2026"
 String mediumDay(DateTime d) => DateFormat('d MMM yyyy').format(d);
+
+/// "16 Dec '26"
+String shortDayYear(DateTime d) => DateFormat("d MMM ''yy").format(d);

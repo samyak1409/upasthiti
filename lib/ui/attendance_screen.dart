@@ -46,10 +46,19 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   Future<void> _load() async {
     final gen = ++_loadGen;
     final key = dayKey(_date);
-    await _writes; // never read while our own writes are still queued
-    final cls = await _repo.classById(widget.classId);
-    final students = await _repo.studentsForDay(widget.classId, key);
-    final marks = await _repo.marks(widget.classId, key);
+    Future<void> pending;
+    SchoolClass? cls;
+    List<Student> students;
+    Map<int, bool> marks;
+    // Never read while our own writes are queued, and if the user tapped
+    // during the read, read again so a stale result can't hide that tap.
+    do {
+      pending = _writes;
+      await pending;
+      cls = await _repo.classById(widget.classId);
+      students = await _repo.studentsForDay(widget.classId, key);
+      marks = await _repo.marks(widget.classId, key);
+    } while (!identical(pending, _writes));
     if (!mounted || gen != _loadGen) return;
     setState(() {
       _className = cls?.name ?? '';

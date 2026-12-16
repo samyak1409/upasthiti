@@ -69,6 +69,21 @@ void main() {
     await repo.close();
   });
 
+  test('headers include the year when the period crosses a year', () async {
+    final repo = await openTestRepo();
+    final c = await repo.addClass('Sheet1');
+    final a = await repo.addStudent(c, 'A');
+    await repo.setMark(a, '2026-12-31', true);
+    await repo.setMark(a, '2027-01-01', false);
+    final bytes = buildWorkbook(
+        [await repo.report(c, '2026-04-01', '2027-03-31')],
+        DateTime(2026, 4, 1), DateTime(2027, 3, 31));
+    final x = Excel.decodeBytes(bytes);
+    final s = x.tables['Sheet1']!;
+    expect([cell(s, 2, 2), cell(s, 3, 2)], ["31 Dec '26", "1 Jan '27"]);
+    await repo.close();
+  });
+
   test('file name', () {
     expect(exportFileName(DateTime(2026, 12, 1), DateTime(2026, 12, 16)),
         'Attendance 2026-12-01 to 2026-12-16.xlsx');
