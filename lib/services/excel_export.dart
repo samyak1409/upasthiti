@@ -1,0 +1,152 @@
+import 'package:excel/excel.dart';
+
+import '../data/dates.dart';
+import '../data/repository.dart';
+
+/// Builds a register-style .xlsx: one sheet per class.
+///
+///   Row 1  : "11-A Maths — 1 Dec 2026 to 16 Dec 2026"
+///   Row 3  : Roll | Name | 01 Dec | 02 Dec | ... | Present | Absent | Days | %
+///   Rows   : one per student, cells "P" / "A" / blank (not marked)
+///   Last   : "Present" count per day
+///
+/// Only days on which attendance was actually taken become columns, so
+/// Sundays and holidays don't appear as empty columns.
+List<int> buildWorkbook(List<ClassReport> reports, DateTime from, DateTime to) {
+  if (reports.isEmpty) throw ArgumentError('No classes to export.');
+
+  final excel = Excel.createExcel();
+  final defaultSheet = excel.getDefaultSheet()!;
+  final usedNames = <String>{};
+  final sheetNames = [
+    for (final r in reports) _uniqueSheetName(r.className, usedNames),
+  ];
+
+  final titleStyle = CellStyle(bold: true, fontSize: 13);
+  final headerStyle = CellStyle(
+    bold: true,
+    backgroundColorHex: ExcelColor.fromHexString('#FFD9E2F3'),
+    horizontalAlign: HorizontalAlign.Center,
+  );
+  final headerLeft = headerStyle.copyWith(horizontalAlignVal: HorizontalAlign.Left);
+  final presentStyle = CellStyle(
+    horizontalAlign: HorizontalAlign.Center,
+    fontColorHex: ExcelColor.fromHexString('#FF1E7B34'),
+  );
+  final absentStyle = CellStyle(
+    bold: true,
+    horizontalAlign: HorizontalAlign.Center,
+    fontColorHex: ExcelColor.fromHexString('#FFC62828'),
+  );
+  final centered = CellStyle(horizontalAlign: HorizontalAlign.Center);
+  final footerStyle = CellStyle(bold: true, horizontalAlign: HorizontalAlign.Center);
+
+  for (var i = 0; i < reports.length; i++) {
+    final r = reports[i];
+    final name = sheetNames[i];
+    if (i == 0) {
+      excel.rename(defaultSheet, name);
+    }
+    final sheet = excel[name];
+
+    void put(int col, int row, CellValue? v, [CellStyle? style]) {
+      final idx = CellIndex.indexByColumnRow(columnIndex: col, rowIndex: row);
+      sheet.updateCell(idx, v, cellStyle: style);
+    }
+
+    put(0, 0,
+        TextCellValue('${r.className} — ${mediumDay(from)} to ${mediumDay(to)}'),
+        titleStyle);
+
+    const headerRow = 2;
+    final d = r.dates.length;
+    put(0, headerRow, TextCellValue('Roll'), headerStyle);
+    put(1, headerRow, TextCellValue('Name'), headerLeft);
+    for (var j = 0; j < d; j++) {
+      put(2 + j, headerRow, TextCellValue(shortDay(parseDayKey(r.dates[j]))),
+          headerStyle);
+    }
+    final totalsCol = 2 + d;
+    put(totalsCol, headerRow, TextCellValue('Present'), headerStyle);
+    put(totalsCol + 1, headerRow, TextCellValue('Absent'), headerStyle);
+    put(totalsCol + 2, headerRow, TextCellValue('Days'), headerStyle);
+    put(totalsCol + 3, headerRow, TextCellValue('%'), headerStyle);
+
+    final presentPerDay = List<int>.filled(d, 0);
+    var row = headerRow + 1;
+    for (final s in r.students) {
+      final m = r.marks[s.id] ?? const {};
+      put(0, row, s.roll == null ? null : IntCellValue(s.roll!), centered);
+      put(1, row, TextCellValue(s.archived ? '${s.name} (left)' : s.name));
+      var p = 0, a = 0;
+      for (var j = 0; j < d; j++) {
+        final mark = m[r.dates[j]];
+        if (mark == true) {
+          p++;
+          presentPerDay[j]++;
+          put(2 + j, row, TextCellValue('P'), presentStyle);
+        } else if (mark == false) {
+          a++;
+          put(2 + j, row, TextCellValue('A'), absentStyle);
+        }
+      }
+      put(totalsCol, row, IntCellValue(p), centered);
+      put(totalsCol + 1, row, IntCellValue(a), centered);
+      put(totalsCol + 2, row, IntCellValue(p + a), centered);
+      put(totalsCol + 3, row,
+          p + a == 0 ? null : DoubleCellValue(_round1(100 * p / (p + a))),
+          centered);
+      row++;
+    }
+
+    if (d > 0) {
+      put(1, row, TextCellValue('Present'), footerStyle.copyWith(
+          horizontalAlignVal: HorizontalAlign.Left));
+      for (var j = 0; j < d; j++) {
+        put(2 + j, row, IntCellValue(presentPerDay[j]), footerStyle);
+      }
+    } else {
+      put(1, row + 1,
+          TextCellValue('No attendance was taken in this period.'));
+    }
+
+    sheet.setColumnWidth(0, 7);
+    sheet.setColumnWidth(1, 28);
+    for (var j = 0; j < d; j++) {
+      sheet.setColumnWidth(2 + j, 8);
+    }
+    for (var k = 0; k < 4; k++) {
+      sheet.setColumnWidth(totalsCol + k, 9);
+    }
+  }
+
+  excel.setDefaultSheet(sheetNames.first);
+  final bytes = excel.encode();
+  if (bytes == null) throw StateError('Could not create the Excel file.');
+  return bytes;
+}
+
+double _round1(double v) => (v * 10).roundToDouble() / 10;
+
+/// Excel sheet names: max 31 chars, none of []:*?/\\, unique (case-insensitive).
+String _uniqueSheetName(String raw, Set<String> used) {
+  var base = raw.replaceAll(RegExp(r"[\[\]:*?/\\]"), '-').trim();
+  base = base.replaceAll(RegExp(r"^'+|'+$"), '').trim();
+  if (base.isEmpty) base = 'Class';
+  if (base.length > 31) base = base.substring(0, 31);
+  var name = base;
+  var n = 2;
+  while (used.contains(name.toLowerCase())) {
+    final suffix = ' ($n)';
+    name = base.length + suffix.length > 31
+        ? base.substring(0, 31 - suffix.length) + suffix
+        : base + suffix;
+    n++;
+  }
+  used.add(name.toLowerCase());
+  return name;
+}
+
+/// File name like "Attendance 2026-12-01 to 2026-12-16.xlsx".
+String exportFileName(DateTime from, DateTime to) =>
+    'Attendance ${dayKey(from)} to ${dayKey(to)}.xlsx';

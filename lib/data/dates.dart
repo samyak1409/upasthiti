@@ -1,0 +1,29 @@
+import 'package:intl/intl.dart';
+
+/// A day key is a local calendar date formatted as `yyyy-MM-dd`.
+/// Lexicographic order equals chronological order, so SQL range queries
+/// (`date BETWEEN ? AND ?`) work directly on the strings.
+final DateFormat _keyFormat = DateFormat('yyyy-MM-dd');
+
+String dayKey(DateTime d) => _keyFormat.format(DateTime(d.year, d.month, d.day));
+
+DateTime parseDayKey(String key) => _keyFormat.parseStrict(key);
+
+DateTime today() {
+  final now = DateTime.now();
+  return DateTime(now.year, now.month, now.day);
+}
+
+DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+bool isSameDay(DateTime a, DateTime b) =>
+    a.year == b.year && a.month == b.month && a.day == b.day;
+
+/// "Wed, 16 Dec 2026"
+String longDay(DateTime d) => DateFormat('EEE, d MMM yyyy').format(d);
+
+/// "16 Dec"
+String shortDay(DateTime d) => DateFormat('d MMM').format(d);
+
+/// "16 Dec 2026"
+String mediumDay(DateTime d) => DateFormat('d MMM yyyy').format(d);

@@ -1,0 +1,301 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+import '../data/dates.dart';
+import '../data/repository.dart';
+
+const int backupFormat = 1;
+const String backupApp = 'upasthiti';
+
+/// Number of daily backup files kept in the chosen folder.
+const int keepBackups = 30;
+
+final RegExp backupNamePattern =
+    RegExp(r'^upasthiti-backup-\d{4}-\d{2}-\d{2}\.json$');
+
+String backupFileName(DateTime day) => 'upasthiti-backup-${dayKey(day)}.json';
+
+/// Serialises all data to backup JSON bytes.
+Future<Uint8List> encodeBackup(Repository repo, {DateTime? now}) async {
+  final doc = {
+    'app': backupApp,
+    'format': backupFormat,
+    'createdAt': (now ?? DateTime.now()).toIso8601String(),
+    'data': await repo.dump(),
+  };
+  return Uint8List.fromList(
+      utf8.encode(const JsonEncoder.withIndent(' ').convert(doc)));
+}
+
+/// Validates backup bytes and returns the `data` part, or throws a
+/// [FormatException] with a human-readable message.
+Map<String, Object?> decodeBackup(List<int> bytes) {
+  Object? doc;
+  try {
+    doc = jsonDecode(utf8.decode(bytes));
+  } catch (_) {
+    throw const FormatException('This file is not an Upasthiti backup.');
+  }
+  if (doc is! Map || doc['app'] != backupApp || doc['data'] is! Map) {
+    throw const FormatException('This file is not an Upasthiti backup.');
+  }
+  final format = doc['format'];
+  if (format is! int || format > backupFormat) {
+    throw const FormatException(
+        'This backup was made by a newer version of the app. Update the app first.');
+  }
+  return (doc['data'] as Map).cast<String, Object?>();
+}
+
+/// Where backups go. On Android this is a user-picked folder accessed via
+/// the Storage Access Framework (see MainActivity.kt).
+abstract class BackupFolder {
+  Future<String?> pickFolder();
+  Future<String?> folderName(String uri);
+  Future<void> write(String uri, String name, Uint8List bytes);
+  Future<List<String>> list(String uri);
+  Future<void> delete(String uri, String name);
+  Future<Uint8List?> pickFile();
+}
+
+class AndroidBackupFolder implements BackupFolder {
+  static const _ch = MethodChannel('upasthiti/storage');
+
+  @override
+  Future<String?> pickFolder() => _ch.invokeMethod<String>('pickFolder');
+
+  @override
+  Future<String?> folderName(String uri) =>
+      _ch.invokeMethod<String>('folderName', {'uri': uri});
+
+  @override
+  Future<void> write(String uri, String name, Uint8List bytes) =>
+      _ch.invokeMethod('writeFile', {'uri': uri, 'name': name, 'bytes': bytes});
+
+  @override
+  Future<List<String>> list(String uri) async =>
+      (await _ch.invokeListMethod<String>('listFiles', {'uri': uri})) ?? [];
+
+  @override
+  Future<void> delete(String uri, String name) =>
+      _ch.invokeMethod('deleteFile', {'uri': uri, 'name': name});
+
+  @override
+  Future<Uint8List?> pickFile() => _ch.invokeMethod<Uint8List>('pickFile');
+}
+
+/// Snapshot of backup state for the UI.
+@immutable
+class BackupStatus {
+  const BackupStatus({
+    this.folderUri,
+    this.folderName,
+    this.lastBackupAt,
+    this.lastError,
+    this.running = false,
+  });
+
+  final String? folderUri;
+  final String? folderName;
+  final DateTime? lastBackupAt;
+  final String? lastError;
+  final bool running;
+
+  bool get hasFolder => folderUri != null;
+}
+
+/// Keeps backups up to date automatically.
+///
+/// Every data change schedules a backup a few seconds later (debounced, so
+/// marking 40 students writes one backup, not 40). Pending backups are also
+/// flushed when the app goes to the background. Each backup:
+///   1. always writes `latest.json` in the app's private storage, and
+///   2. if a folder was chosen, writes `upasthiti-backup-<today>.json` there
+///      (one file per day, overwritten during the day), keeping the newest
+///      [keepBackups] files.
+class BackupService {
+  BackupService({
+    required this.repo,
+    required this.folder,
+    required this.localDir,
+    this.debounce = const Duration(seconds: 4),
+  });
+
+  final Repository repo;
+  final BackupFolder folder;
+
+  /// App-private directory for the local safety copy.
+  final Directory localDir;
+  final Duration debounce;
+
+  final ValueNotifier<BackupStatus> status =
+      ValueNotifier(const BackupStatus());
+
+  Timer? _timer;
+  bool _dirty = false;
+  Future<void>? _inFlight;
+
+  static const _kFolder = 'backup_folder_uri';
+  static const _kLast = 'last_backup_at';
+  static const _kError = 'last_backup_error';
+
+  Future<void> init() async {
+    final uri = await repo.getMeta(_kFolder);
+    final last = await repo.getMeta(_kLast);
+    String? name;
+    if (uri != null) {
+      try {
+        name = await folder.folderName(uri);
+      } catch (_) {}
+    }
+    status.value = BackupStatus(
+      folderUri: uri,
+      folderName: name,
+      lastBackupAt: last == null ? null : DateTime.tryParse(last),
+      lastError: await repo.getMeta(_kError) ??
+          (uri != null && name == null
+              ? 'Backup folder is no longer accessible. Choose it again.'
+              : null),
+    );
+    repo.addListener(_onDataChanged);
+  }
+
+  void dispose() {
+    _timer?.cancel();
+    repo.removeListener(_onDataChanged);
+  }
+
+  void _onDataChanged() {
+    _dirty = true;
+    _timer?.cancel();
+    _timer = Timer(debounce, () => backupNow());
+  }
+
+  /// Runs a pending automatic backup right away (e.g. app is closing).
+  Future<void> flush() async {
+    if (_dirty) {
+      _timer?.cancel();
+      await backupNow();
+    } else {
+      await _inFlight;
+    }
+  }
+
+  /// Chooses (or changes) the backup folder and backs up immediately.
+  /// Returns false if the user cancelled.
+  Future<bool> chooseFolder() async {
+    final uri = await folder.pickFolder();
+    if (uri == null) return false;
+    await repo.setMeta(_kFolder, uri);
+    String? name;
+    try {
+      name = await folder.folderName(uri);
+    } catch (_) {}
+    status.value = BackupStatus(
+      folderUri: uri,
+      folderName: name,
+      lastBackupAt: status.value.lastBackupAt,
+    );
+    await backupNow();
+    return true;
+  }
+
+  /// Writes a backup now. Never throws; failures are recorded in [status].
+  /// Returns true on success.
+  Future<bool> backupNow() async {
+    // Serialise: wait for a running backup, then run again with fresh data.
+    while (_inFlight != null) {
+      await _inFlight;
+    }
+    var ok = false;
+    final run = () async {
+      _dirty = false;
+      status.value = _copy(running: true);
+      String? error;
+      try {
+        final bytes = await encodeBackup(repo);
+        await _writeLocal('latest.json', bytes);
+        final uri = status.value.folderUri;
+        if (uri != null) {
+          await folder.write(uri, backupFileName(today()), bytes);
+          await _prune(uri);
+        }
+        ok = true;
+      } catch (e) {
+        error = 'Last backup failed: ${_message(e)}';
+      }
+      final now = DateTime.now();
+      if (ok) await repo.setMeta(_kLast, now.toIso8601String());
+      await repo.setMeta(_kError, error);
+      status.value = BackupStatus(
+        folderUri: status.value.folderUri,
+        folderName: status.value.folderName,
+        lastBackupAt: ok ? now : status.value.lastBackupAt,
+        lastError: error,
+      );
+    }();
+    _inFlight = run;
+    try {
+      await run;
+    } finally {
+      _inFlight = null;
+    }
+    return ok;
+  }
+
+  Future<void> _prune(String uri) async {
+    final names = (await folder.list(uri))
+        .where(backupNamePattern.hasMatch)
+        .toList()
+      ..sort(); // date in name => chronological
+    for (var i = 0; i < names.length - keepBackups; i++) {
+      await folder.delete(uri, names[i]);
+    }
+  }
+
+  /// Lets the user pick a backup file and replaces all data with it.
+  /// A safety copy of the current data is saved first.
+  /// Returns false if the user cancelled; throws [FormatException] for a
+  /// bad file.
+  Future<bool> restoreFromPickedFile() async {
+    final bytes = await folder.pickFile();
+    if (bytes == null) return false;
+    await restoreBytes(bytes);
+    return true;
+  }
+
+  Future<void> restoreBytes(List<int> bytes) async {
+    final data = decodeBackup(bytes);
+    final current = await encodeBackup(repo);
+    await _writeLocal(
+        'before-restore-${DateTime.now().millisecondsSinceEpoch}.json', current);
+    try {
+      await repo.replaceAll(data);
+    } catch (e) {
+      throw FormatException('The backup file is damaged ($e). Nothing was changed.');
+    }
+  }
+
+  Future<void> _writeLocal(String name, Uint8List bytes) async {
+    await localDir.create(recursive: true);
+    // Write to a temp file then rename, so a crash never leaves a half file.
+    final tmp = File('${localDir.path}/$name.tmp');
+    await tmp.writeAsBytes(bytes, flush: true);
+    await tmp.rename('${localDir.path}/$name');
+  }
+
+  BackupStatus _copy({bool running = false}) => BackupStatus(
+        folderUri: status.value.folderUri,
+        folderName: status.value.folderName,
+        lastBackupAt: status.value.lastBackupAt,
+        lastError: status.value.lastError,
+        running: running,
+      );
+
+  static String _message(Object e) =>
+      e is PlatformException ? (e.message ?? e.code) : e.toString();
+}

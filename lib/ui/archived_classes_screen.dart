@@ -1,0 +1,63 @@
+import 'package:flutter/material.dart';
+
+import '../app.dart';
+import '../data/models.dart';
+import 'common.dart';
+
+class ArchivedClassesScreen extends StatelessWidget {
+  const ArchivedClassesScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final repo = AppScope.of(context).repo;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Archived classes')),
+      body: RepoBuilder<List<SchoolClass>>(
+        load: (repo) => repo.classes(archived: true),
+        builder: (context, classes) {
+          if (classes.isEmpty) {
+            return const EmptyState(
+              icon: Icons.inventory_2_outlined,
+              title: 'Nothing archived',
+              message: 'Classes you archive (e.g. at the end of a session) '
+                  'appear here. Their attendance can still be exported.',
+            );
+          }
+          return ListView(
+            children: [
+              for (final c in classes)
+                ListTile(
+                  leading: const Icon(Icons.inventory_2_outlined),
+                  title: Text(c.name),
+                  trailing: PopupMenuButton<String>(
+                    onSelected: (v) async {
+                      if (v == 'restore') {
+                        await guard(
+                            context, () => repo.setClassArchived(c.id, false));
+                      } else if (v == 'delete') {
+                        final ok = await confirm(context,
+                            title: 'Delete ${c.name} forever?',
+                            message: 'This deletes the class, its students and '
+                                'ALL of its attendance. This cannot be undone. '
+                                'Export it to Excel first if you may need it.',
+                            action: 'Delete forever',
+                            destructive: true);
+                        if (ok && context.mounted) {
+                          await guard(context, () => repo.deleteClass(c.id));
+                        }
+                      }
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'restore', child: Text('Restore')),
+                      PopupMenuItem(
+                          value: 'delete', child: Text('Delete forever')),
+                    ],
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}

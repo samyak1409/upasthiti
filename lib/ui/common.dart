@@ -1,0 +1,237 @@
+import 'package:flutter/material.dart';
+
+import '../app.dart';
+import '../data/repository.dart';
+
+/// Loads data from the repository and reloads it whenever data changes.
+/// Keeps showing the previous result while reloading, so there is no flicker.
+class RepoBuilder<T> extends StatefulWidget {
+  const RepoBuilder({super.key, required this.load, required this.builder});
+
+  final Future<T> Function(Repository repo) load;
+  final Widget Function(BuildContext context, T data) builder;
+
+  @override
+  State<RepoBuilder<T>> createState() => _RepoBuilderState<T>();
+}
+
+class _RepoBuilderState<T> extends State<RepoBuilder<T>> {
+  Repository? _repo;
+  T? _data;
+  bool _loaded = false;
+  Object? _error;
+  int _generation = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final repo = AppScope.of(context).repo;
+    if (repo != _repo) {
+      _repo?.removeListener(_reload);
+      _repo = repo..addListener(_reload);
+      _reload();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant RepoBuilder<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    final gen = ++_generation;
+    try {
+      final data = await widget.load(_repo!);
+      if (!mounted || gen != _generation) return;
+      setState(() {
+        _data = data;
+        _loaded = true;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted || gen != _generation) return;
+      setState(() => _error = e);
+    }
+  }
+
+  @override
+  void dispose() {
+    _repo?.removeListener(_reload);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_error != null && !_loaded) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text('Something went wrong:\n$_error',
+              textAlign: TextAlign.center),
+        ),
+      );
+    }
+    if (!_loaded) return const Center(child: CircularProgressIndicator());
+    return widget.builder(context, _data as T);
+  }
+}
+
+/// Asks for one line of text. Returns the trimmed text, or null if cancelled.
+Future<String?> askText(
+  BuildContext context, {
+  required String title,
+  required String label,
+  String initial = '',
+  String action = 'Save',
+}) {
+  return showDialog<String>(
+    context: context,
+    builder: (context) => _TextDialog(
+        title: title, label: label, initial: initial, action: action),
+  );
+}
+
+class _TextDialog extends StatefulWidget {
+  const _TextDialog({
+    required this.title,
+    required this.label,
+    required this.initial,
+    required this.action,
+  });
+
+  final String title, label, initial, action;
+
+  @override
+  State<_TextDialog> createState() => _TextDialogState();
+}
+
+class _TextDialogState extends State<_TextDialog> {
+  late final TextEditingController _c =
+      TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final v = _c.text.trim();
+    if (v.isEmpty) return;
+    Navigator.pop(context, v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _c,
+        autofocus: true,
+        textCapitalization: TextCapitalization.words,
+        decoration: InputDecoration(labelText: widget.label),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel')),
+        ListenableBuilder(
+          listenable: _c,
+          builder: (context, _) => FilledButton(
+            onPressed: _c.text.trim().isEmpty ? null : _submit,
+            child: Text(widget.action),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Yes/no confirmation. Returns true only if confirmed.
+Future<bool> confirm(
+  BuildContext context, {
+  required String title,
+  required String message,
+  required String action,
+  bool destructive = false,
+}) async {
+  final scheme = Theme.of(context).colorScheme;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(title),
+      content: Text(message),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel')),
+        FilledButton(
+          style: destructive
+              ? FilledButton.styleFrom(
+                  backgroundColor: scheme.error,
+                  foregroundColor: scheme.onError)
+              : null,
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(action),
+        ),
+      ],
+    ),
+  );
+  return ok ?? false;
+}
+
+void showMessage(BuildContext context, String text, {SnackBarAction? action}) {
+  final m = ScaffoldMessenger.of(context);
+  m.hideCurrentSnackBar();
+  m.showSnackBar(SnackBar(content: Text(text), action: action));
+}
+
+/// Runs [work], showing any error as a message instead of crashing.
+Future<void> guard(BuildContext context, Future<void> Function() work) async {
+  try {
+    await work();
+  } catch (e) {
+    if (context.mounted) showMessage(context, 'Could not save: $e');
+  }
+}
+
+class EmptyState extends StatelessWidget {
+  const EmptyState({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.message,
+    this.action,
+  });
+
+  final IconData icon;
+  final String title;
+  final String message;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 56, color: t.colorScheme.outline),
+            const SizedBox(height: 16),
+            Text(title, style: t.textTheme.titleLarge),
+            const SizedBox(height: 8),
+            Text(message,
+                textAlign: TextAlign.center,
+                style: t.textTheme.bodyMedium
+                    ?.copyWith(color: t.colorScheme.onSurfaceVariant)),
+            if (action != null) ...[const SizedBox(height: 24), action!],
+          ],
+        ),
+      ),
+    );
+  }
+}
