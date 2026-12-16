@@ -101,9 +101,15 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     if (_students.isEmpty) return;
     final key = dayKey(_date);
     final before = {for (final s in _students) s.id: _marks[s.id]};
+    if (before.values.every((v) => v == present)) return; // nothing changes
     final after = {for (final s in _students) s.id: present};
     setState(() => _marks = Map.of(after));
     _write(() => _repo.setMarks(key, after));
+    // Undo is only worth offering if some marks would be lost.
+    if (before.values.every((v) => v == null)) {
+      _dropUndo();
+      return;
+    }
     showMessage(
       context,
       present ? 'Everyone marked present' : 'Everyone marked absent',

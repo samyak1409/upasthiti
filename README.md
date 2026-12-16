@@ -18,12 +18,16 @@ Built so that one teacher's attendance records never depend on someone else's ap
   Removing a student hides them from daily marking but **keeps their past attendance**. You can restore them later, or delete them permanently from the "Removed students" section.
 - **Day-wise attendance.** Opens on today; use the arrows or the calendar to fill in past days (future days are blocked).
   Students start *unmarked*. Tapping a student toggles them between **P** and **A**; a long press clears the mark.
-- **All present / All absent** buttons, with Undo. Mark the majority in one tap, then fix the few exceptions.
+- **All present / All absent** buttons. Mark the majority in one tap, then fix the few exceptions.
+  Undo is offered only when the tap overwrote existing marks. Undo messages close by themselves after 5 seconds and when you leave the screen.
 - **Saved instantly.** Every tap is written to the on-device database right away, so there is no Save button and nothing to lose.
+- **Backup folder first.** On first launch the app asks for a backup folder and can't be used until one is chosen. If that folder later disappears or access is lost, the app asks again.
 - **Excel export.** Pick a From–To range (or This month, Last month, or Session from 1 April) and the classes to include.
+  **Download Excel** saves straight into the backup folder (**Save directly to backup folder**, on by default). Untick it to get Android's "Save as" screen instead, which starts in the backup folder.
+  A file with the same name is replaced. **Share** sends the file straight to WhatsApp, Gmail and similar apps.
   You get a register-style `.xlsx` with one sheet per class: students as rows, dates as columns (P/A), then Present / Absent / Days / %, and a per-day "Present" count.
   Only days on which attendance was taken become columns.
-- **Automatic backup.** Pick a folder once (ideally one that syncs to Google Drive). After every change, the app writes
+- **Automatic backup.** After every change, the app writes
   `upasthiti-backup-YYYY-MM-DD.json` there and keeps the last 30 days. Restoring from such a file moves everything to a new phone.
   A private copy is also kept inside the app, and Android's own app backup includes the database.
 - Dark UI, no internet permission, no accounts, no ads, no analytics.
@@ -36,8 +40,8 @@ Flutter (Android now; the code is cross-platform except for the small backup-fol
 lib/
   data/        models, SQLite repository (sqflite), dates, pasted-list parser
   services/    Excel export (excel), backup/restore + auto-backup scheduler
-  ui/          screens: home, attendance, students, export, backup, archived classes
-android/.../MainActivity.kt   Storage Access Framework: pick folder, write/list/delete files, pick file
+  ui/          screens: setup, home, attendance, students, export, backup, archived classes
+android/.../MainActivity.kt   Storage Access Framework: pick folder, write/list/delete files, pick file, "Save as"
 test/        repository, parser, export, backup and widget-flow tests
 ```
 

@@ -26,6 +26,7 @@ void main() {
           localDir: Directory.systemTemp.createTempSync('upasthiti_w'),
           debounce: const Duration(hours: 1));
       await backup.init();
+      await backup.chooseFolder();
     });
 
     Future<void> settle() async {
@@ -56,6 +57,43 @@ void main() {
     await tester.pageBack();
     await settle();
     expect(find.textContaining('Done · 1 present, 1 absent'), findsOneWidget);
+
+    backup.dispose();
+    await tester.runAsync(repo.close);
+  });
+
+  testWidgets('without a backup folder only the setup screen is shown',
+      (tester) async {
+    late Repository repo;
+    late BackupService backup;
+    final folder = FakeFolder();
+    await tester.runAsync(() async {
+      repo = await openTestRepo();
+      await repo.addClass('11-A Maths');
+      backup = BackupService(
+          repo: repo,
+          folder: folder,
+          localDir: Directory.systemTemp.createTempSync('upasthiti_s'),
+          debounce: const Duration(hours: 1));
+      await backup.init();
+    });
+    await tester.pumpWidget(UpasthitiApp(repo: repo, backup: backup));
+    await tester.pump();
+    expect(find.text('Welcome to Upasthiti'), findsOneWidget);
+    expect(find.text('11-A Maths'), findsNothing);
+
+    await tester.tap(find.text('Choose backup folder'));
+    for (var i = 0; i < 5; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    expect(find.text('11-A Maths'), findsOneWidget);
+
+    // Folder disappears later -> blocked again.
+    folder.accessible = false;
+    await tester.runAsync(backup.recheckFolder);
+    await tester.pump();
+    expect(find.text('Backup folder not available'), findsOneWidget);
 
     backup.dispose();
     await tester.runAsync(repo.close);

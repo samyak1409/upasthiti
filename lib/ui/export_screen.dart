@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
@@ -8,6 +9,7 @@ import '../app.dart';
 import '../data/dates.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
+import '../services/backup.dart';
 import '../services/excel_export.dart';
 import 'common.dart';
 
@@ -29,6 +31,13 @@ class _ExportScreenState extends State<ExportScreen> {
   final Set<int> _selected = {};
   bool _busy = false;
 
+  /// Skip the "Save as" screen and save straight into the backup folder.
+  /// Remembered between exports.
+  bool _direct = true;
+  static const _kDirect = 'export_save_direct';
+  static const _xlsxMime =
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -38,8 +47,11 @@ class _ExportScreenState extends State<ExportScreen> {
   Future<void> _loadClasses(Repository repo) async {
     final active = await repo.classes();
     final archived = await repo.classes(archived: true);
+    // On by default; only an explicit untick turns it off.
+    final direct = await repo.getMeta(_kDirect) != '0';
     if (!mounted) return;
     setState(() {
+      _direct = direct;
       _classes = [...active, ...archived];
       _selected.addAll(active.map((c) => c.id));
     });
@@ -62,35 +74,63 @@ class _ExportScreenState extends State<ExportScreen> {
   void _quick(DateTime start, DateTime end) =>
       setState(() => _range = DateTimeRange(start: start, end: end));
 
-  Future<void> _export() async {
+  Future<List<int>> _buildFile() async {
     final repo = AppScope.of(context).repo;
     final classes = _classes!.where((c) => _selected.contains(c.id)).toList();
-    if (classes.isEmpty) return;
+    final from = dayKey(_range.start), to = dayKey(_range.end);
+    final reports = [
+      for (final c in classes) await repo.report(c.id, from, to),
+    ];
+    return buildWorkbook(reports, _range.start, _range.end);
+  }
+
+  Future<void> _run(Future<void> Function() work) async {
+    if (_busy || _selected.isEmpty) return;
     setState(() => _busy = true);
     try {
-      final from = dayKey(_range.start), to = dayKey(_range.end);
-      final reports = [
-        for (final c in classes) await repo.report(c.id, from, to),
-      ];
-      final bytes = buildWorkbook(reports, _range.start, _range.end);
-      final dir = Directory('${(await getTemporaryDirectory()).path}/exports');
-      if (await dir.exists()) await dir.delete(recursive: true);
-      await dir.create(recursive: true);
-      final file = File('${dir.path}/${exportFileName(_range.start, _range.end)}');
-      await file.writeAsBytes(bytes, flush: true);
-      await SharePlus.instance.share(ShareParams(
-        files: [
-          XFile(file.path,
-              mimeType:
-                  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
-        ],
-        subject: 'Attendance ${mediumDay(_range.start)} to ${mediumDay(_range.end)}',
-      ));
+      await work();
     } catch (e) {
       if (mounted) showMessage(context, 'Export failed: $e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _download() => _run(() async {
+        final backup = AppScope.of(context).backup;
+        final name = exportFileName(_range.start, _range.end);
+        final bytes = Uint8List.fromList(await _buildFile());
+        if (_direct) {
+          await backup.saveToFolder(name, bytes);
+          if (mounted) {
+            showMessage(context,
+                'Saved to ${backup.status.value.folderName ?? 'backup folder'}: $name');
+          }
+        } else {
+          final saved = await backup.folder.saveAs(name, _xlsxMime, bytes,
+              initialFolderUri: backup.status.value.folderUri);
+          if (saved && mounted) showMessage(context, 'Saved $name');
+        }
+      });
+
+  Future<void> _share() => _run(() async {
+        final bytes = await _buildFile();
+        final dir = Directory('${(await getTemporaryDirectory()).path}/exports');
+        if (await dir.exists()) await dir.delete(recursive: true);
+        await dir.create(recursive: true);
+        final file =
+            File('${dir.path}/${exportFileName(_range.start, _range.end)}');
+        await file.writeAsBytes(bytes, flush: true);
+        await SharePlus.instance.share(ShareParams(
+          files: [XFile(file.path, mimeType: _xlsxMime)],
+          subject:
+              'Attendance ${mediumDay(_range.start)} to ${mediumDay(_range.end)}',
+        ));
+      });
+
+  Future<void> _setDirect(bool v) async {
+    setState(() => _direct = v);
+    await AppScope.of(context).repo.setMeta(_kDirect, v ? '1' : '0');
   }
 
   @override
@@ -162,16 +202,38 @@ class _ExportScreenState extends State<ExportScreen> {
                     ),
                   ),
                 const SizedBox(height: 24),
+                Card(
+                  child: ValueListenableBuilder<BackupStatus>(
+                    valueListenable: AppScope.of(context).backup.status,
+                    builder: (context, st, _) => CheckboxListTile(
+                      value: _direct,
+                      onChanged: (v) => _setDirect(v ?? false),
+                      title: const Text('Save directly to backup folder'),
+                      subtitle: Text(_direct
+                          ? 'Saves to "${st.folderName ?? 'backup folder'}" without asking'
+                          : 'Off: you choose where to save each time'),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
                 FilledButton.icon(
                   style: FilledButton.styleFrom(
                       minimumSize: const Size.fromHeight(52)),
-                  onPressed: _busy || _selected.isEmpty ? null : _export,
+                  onPressed: _busy || _selected.isEmpty ? null : _download,
                   icon: _busy
                       ? const SizedBox.square(
                           dimension: 18,
                           child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.ios_share),
-                  label: const Text('Export & share'),
+                      : const Icon(Icons.file_download_outlined),
+                  label: const Text('Download Excel'),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48)),
+                  onPressed: _busy || _selected.isEmpty ? null : _share,
+                  icon: const Icon(Icons.share_outlined),
+                  label: const Text('Share'),
                 ),
                 const SizedBox(height: 12),
                 Text(

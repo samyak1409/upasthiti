@@ -3,7 +3,9 @@ package com.samyak1409.upasthiti
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
+import android.provider.DocumentsContract
 import android.os.Looper
 import androidx.documentfile.provider.DocumentFile
 import io.flutter.embedding.android.FlutterActivity
@@ -24,6 +26,7 @@ class MainActivity : FlutterActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var pending: MethodChannel.Result? = null
+    private var pendingBytes: ByteArray? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -47,6 +50,33 @@ class MainActivity : FlutterActivity() {
                     .setType("*/*"),
                 REQ_FILE, result,
             )
+            "saveAs" -> {
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(call.argument<String>("mime")!!)
+                    .putExtra(Intent.EXTRA_TITLE, call.argument<String>("name")!!)
+                // Start in the backup folder when possible (Android 8+).
+                call.argument<String>("initialUri")?.let { tree ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        try {
+                            val t = Uri.parse(tree)
+                            val doc = DocumentsContract.buildDocumentUriUsingTree(
+                                t, DocumentsContract.getTreeDocumentId(t),
+                            )
+                            intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, doc)
+                        } catch (_: Exception) {
+                            // Not a valid tree any more: picker opens at its default.
+                        }
+                    }
+                }
+                if (pending != null) {
+                    result.error("busy", "A picker is already open", null)
+                } else {
+                    pendingBytes = call.argument<ByteArray>("bytes")!!
+                    startPicker(intent, REQ_SAVE, result)
+                    if (pending == null) pendingBytes = null // picker failed to open
+                }
+            }
             "folderName" -> background(result) {
                 val dir = tree(call.argument("uri")!!)
                 if (dir == null || !hasAccess(call.argument("uri")!!)) null else dir.name
@@ -113,12 +143,23 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQ_FOLDER && requestCode != REQ_FILE) return
+        if (requestCode != REQ_FOLDER && requestCode != REQ_FILE && requestCode != REQ_SAVE) return
         val result = pending ?: return
         pending = null
+        val bytes = pendingBytes
+        pendingBytes = null
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) {
-            result.success(null)
+            result.success(if (requestCode == REQ_SAVE) false else null)
+            return
+        }
+        if (requestCode == REQ_SAVE) {
+            background(result) {
+                contentResolver.openOutputStream(uri, "wt").use { out ->
+                    (out ?: throw IllegalStateException("Could not open file")).write(bytes!!)
+                }
+                true
+            }
             return
         }
         if (requestCode == REQ_FOLDER) {
@@ -144,5 +185,6 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "upasthiti/storage"
         private const val REQ_FOLDER = 4101
         private const val REQ_FILE = 4102
+        private const val REQ_SAVE = 4103
     }
 }

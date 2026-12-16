@@ -60,6 +60,12 @@ abstract class BackupFolder {
   Future<List<String>> list(String uri);
   Future<void> delete(String uri, String name);
   Future<Uint8List?> pickFile();
+
+  /// Opens Android's "Save as" screen (starting in [initialFolderUri] when
+  /// possible) and writes [bytes] to the chosen file.
+  /// Returns false if the user cancelled.
+  Future<bool> saveAs(String name, String mimeType, Uint8List bytes,
+      {String? initialFolderUri});
 }
 
 class AndroidBackupFolder implements BackupFolder {
@@ -86,6 +92,17 @@ class AndroidBackupFolder implements BackupFolder {
 
   @override
   Future<Uint8List?> pickFile() => _ch.invokeMethod<Uint8List>('pickFile');
+
+  @override
+  Future<bool> saveAs(String name, String mimeType, Uint8List bytes,
+          {String? initialFolderUri}) async =>
+      (await _ch.invokeMethod<bool>('saveAs', {
+        'name': name,
+        'mime': mimeType,
+        'bytes': bytes,
+        'initialUri': initialFolderUri,
+      })) ??
+      false;
 }
 
 /// Snapshot of backup state for the UI.
@@ -94,6 +111,7 @@ class BackupStatus {
   const BackupStatus({
     this.folderUri,
     this.folderName,
+    this.folderAccessible = false,
     this.lastBackupAt,
     this.lastError,
     this.running = false,
@@ -101,11 +119,34 @@ class BackupStatus {
 
   final String? folderUri;
   final String? folderName;
+
+  /// The folder exists and the app still has permission to write to it.
+  final bool folderAccessible;
   final DateTime? lastBackupAt;
   final String? lastError;
   final bool running;
 
   bool get hasFolder => folderUri != null;
+
+  /// The app must not be used until a working backup folder is chosen.
+  bool get needsFolder => folderUri == null || !folderAccessible;
+
+  BackupStatus copyWith({
+    String? folderName,
+    bool? folderAccessible,
+    DateTime? lastBackupAt,
+    String? lastError,
+    bool clearError = false,
+    bool? running,
+  }) =>
+      BackupStatus(
+        folderUri: folderUri,
+        folderName: folderName ?? this.folderName,
+        folderAccessible: folderAccessible ?? this.folderAccessible,
+        lastBackupAt: lastBackupAt ?? this.lastBackupAt,
+        lastError: clearError ? null : (lastError ?? this.lastError),
+        running: running ?? this.running,
+      );
 }
 
 /// Keeps backups up to date automatically.
@@ -146,22 +187,30 @@ class BackupService {
   Future<void> init() async {
     final uri = await repo.getMeta(_kFolder);
     final last = await repo.getMeta(_kLast);
-    String? name;
-    if (uri != null) {
-      try {
-        name = await folder.folderName(uri);
-      } catch (_) {}
-    }
     status.value = BackupStatus(
       folderUri: uri,
-      folderName: name,
       lastBackupAt: last == null ? null : DateTime.tryParse(last),
-      lastError: await repo.getMeta(_kError) ??
-          (uri != null && name == null
-              ? 'Backup folder is no longer accessible. Choose it again.'
-              : null),
+      lastError: await repo.getMeta(_kError),
     );
+    await recheckFolder();
     repo.addListener(_onDataChanged);
+  }
+
+  /// Checks that the chosen folder still exists and is writable, updating
+  /// [BackupStatus.folderAccessible] (and so whether the app is blocked).
+  /// Called at start-up, when the app returns to the foreground, and after
+  /// a failed backup.
+  Future<void> recheckFolder() async {
+    final uri = status.value.folderUri;
+    if (uri == null) return;
+    String? name;
+    try {
+      name = await folder.folderName(uri);
+    } catch (_) {}
+    status.value = status.value.copyWith(
+      folderName: name,
+      folderAccessible: name != null,
+    );
   }
 
   void dispose() {
@@ -190,18 +239,34 @@ class BackupService {
   Future<bool> chooseFolder() async {
     final uri = await folder.pickFolder();
     if (uri == null) return false;
-    await repo.setMeta(_kFolder, uri);
     String? name;
     try {
       name = await folder.folderName(uri);
     } catch (_) {}
+    await repo.setMeta(_kFolder, uri);
+    // One update with the final state, so the app never flickers to the
+    // setup screen while a new folder is being checked.
     status.value = BackupStatus(
       folderUri: uri,
       folderName: name,
+      folderAccessible: name != null,
       lastBackupAt: status.value.lastBackupAt,
     );
-    await backupNow();
+    if (name != null) await backupNow();
     return true;
+  }
+
+  /// Writes an exported file straight into the backup folder (replacing a
+  /// file of the same name). Throws if the folder is not usable.
+  Future<void> saveToFolder(String name, Uint8List bytes) async {
+    final uri = status.value.folderUri;
+    if (uri == null) throw StateError('No backup folder chosen.');
+    try {
+      await folder.write(uri, name, bytes);
+    } catch (_) {
+      await recheckFolder();
+      rethrow;
+    }
   }
 
   /// Writes a backup now. Never throws; failures are recorded in [status].
@@ -214,7 +279,7 @@ class BackupService {
     var ok = false;
     final run = () async {
       _dirty = false;
-      status.value = _copy(running: true);
+      status.value = status.value.copyWith(running: true);
       String? error;
       try {
         final bytes = await encodeBackup(repo);
@@ -231,12 +296,13 @@ class BackupService {
       final now = DateTime.now();
       if (ok) await repo.setMeta(_kLast, now.toIso8601String());
       await repo.setMeta(_kError, error);
-      status.value = BackupStatus(
-        folderUri: status.value.folderUri,
-        folderName: status.value.folderName,
-        lastBackupAt: ok ? now : status.value.lastBackupAt,
+      status.value = status.value.copyWith(
+        lastBackupAt: ok ? now : null,
         lastError: error,
+        clearError: error == null,
+        running: false,
       );
+      if (!ok) await recheckFolder();
     }();
     _inFlight = run;
     try {
@@ -287,14 +353,6 @@ class BackupService {
     await tmp.writeAsBytes(bytes, flush: true);
     await tmp.rename('${localDir.path}/$name');
   }
-
-  BackupStatus _copy({bool running = false}) => BackupStatus(
-        folderUri: status.value.folderUri,
-        folderName: status.value.folderName,
-        lastBackupAt: status.value.lastBackupAt,
-        lastError: status.value.lastError,
-        running: running,
-      );
 
   static String _message(Object e) =>
       e is PlatformException ? (e.message ?? e.code) : e.toString();

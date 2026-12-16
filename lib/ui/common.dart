@@ -185,7 +185,14 @@ Future<bool> confirm(
 void showMessage(BuildContext context, String text, {SnackBarAction? action}) {
   final m = ScaffoldMessenger.of(context);
   m.hideCurrentSnackBar();
-  m.showSnackBar(SnackBar(content: Text(text), action: action));
+  m.showSnackBar(SnackBar(
+    content: Text(text),
+    action: action,
+    // Flutter keeps snack bars with an action open until dismissed unless
+    // told otherwise; ours always close by themselves.
+    persist: false,
+    duration: Duration(seconds: action == null ? 3 : 5),
+  ));
 }
 
 /// Runs [work], showing any error as a message instead of crashing.

@@ -13,11 +13,24 @@ class FakeFolder implements BackupFolder {
   final Map<String, Uint8List> files = {};
   Uint8List? fileToPick;
   bool failWrites = false;
+  bool accessible = true;
+  bool cancelSaveAs = false;
+  final Map<String, Uint8List> savedAs = {};
+  String? lastInitialUri;
 
   @override
   Future<String?> pickFolder() async => 'content://tree/x';
   @override
-  Future<String?> folderName(String uri) async => 'Drive';
+  Future<String?> folderName(String uri) async => accessible ? 'Drive' : null;
+  @override
+  Future<bool> saveAs(String name, String mimeType, Uint8List bytes,
+      {String? initialFolderUri}) async {
+    lastInitialUri = initialFolderUri;
+    if (cancelSaveAs) return false;
+    savedAs[name] = bytes;
+    return true;
+  }
+
   @override
   Future<void> write(String uri, String name, Uint8List bytes) async {
     if (failWrites) throw Exception('disk full');
@@ -130,6 +143,38 @@ void main() {
       await expectLater(svc.restoreBytes(bad), throwsFormatException);
     }
     expect((await repo.classes()).single.name, 'Keep me');
+  });
+
+  test('app is blocked until a working folder is chosen', () async {
+    expect(svc.status.value.needsFolder, isTrue);
+    await svc.chooseFolder();
+    expect(svc.status.value.needsFolder, isFalse);
+    expect(svc.status.value.folderName, 'Drive');
+
+    folder.accessible = false; // e.g. folder deleted / access revoked
+    await svc.recheckFolder();
+    expect(svc.status.value.needsFolder, isTrue);
+
+    folder.accessible = true;
+    await svc.recheckFolder();
+    expect(svc.status.value.needsFolder, isFalse);
+  });
+
+  test('a failed backup re-checks access and blocks if the folder is gone',
+      () async {
+    await svc.chooseFolder();
+    folder.failWrites = true;
+    folder.accessible = false;
+    expect(await svc.backupNow(), isFalse);
+    expect(svc.status.value.needsFolder, isTrue);
+  });
+
+  test('saveToFolder writes into the backup folder, replacing same name',
+      () async {
+    await svc.chooseFolder();
+    await svc.saveToFolder('a.xlsx', Uint8List.fromList([1]));
+    await svc.saveToFolder('a.xlsx', Uint8List.fromList([2]));
+    expect(folder.files['a.xlsx'], [2]);
   });
 
   test('cancelled pickers change nothing', () async {
