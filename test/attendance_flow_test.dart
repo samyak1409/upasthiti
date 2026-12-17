@@ -170,6 +170,30 @@ void main() {
     await settle();
     expect(find.textContaining('Incomplete · 2 of 3 marked'), findsOneWidget);
 
+    // A tap made right before going Back is still saved (H4): reopen the
+    // class, tap twice quickly and leave without waiting.
+    await tester.tap(find.text('11th B - Mathematics'));
+    await settle();
+    final before = await tester.runAsync(
+        () => repo.marks(classId, dayKey(today())));
+    await tester.tap(find.text('Aarav'));
+    await tester.tap(find.text('Bela'));
+    await tester.pageBack(); // no waiting
+    await settle();
+    final after = await tester.runAsync(
+        () => repo.marks(classId, dayKey(today())));
+    expect(after![s1], before![s1] == true ? false : true);
+    expect(after[s2], before[s2] == true ? false : true);
+    // Put the two marks back.
+    await tester.tap(find.text('11th B - Mathematics'));
+    await settle();
+    await tester.tap(find.text('Aarav'));
+    await tester.tap(find.text('Bela'));
+    await settle();
+    await tester.pageBack();
+    await settle();
+
+
     backup.dispose();
     await tester.runAsync(repo.close);
   });

@@ -16,6 +16,13 @@ DateTime today() {
 
 DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
 
+/// Earliest day attendance can be taken or exported for.
+final DateTime firstDay = DateTime(2000);
+
+/// The calendar day [days] away from [d] (calendar arithmetic, not 24-hour
+/// steps, so it is right even where clocks change for daylight saving).
+DateTime addDays(DateTime d, int days) => DateTime(d.year, d.month, d.day + days);
+
 bool isSameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
 

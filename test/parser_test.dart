@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:upasthiti/data/dates.dart';
 import 'package:upasthiti/data/repository.dart';
 import 'package:upasthiti/data/student_list_parser.dart';
 
@@ -35,5 +36,11 @@ void main() {
         repo.updateStudent(a, name: '9 Bad', roll: 1), throwsFormatException);
     expect((await repo.students(c)).single.name, 'Ok');
     await repo.close();
+  });
+
+  test('addDays is calendar arithmetic across month and year ends', () {
+    expect(addDays(DateTime(2026, 3, 1), -1), DateTime(2026, 2, 28));
+    expect(addDays(DateTime(2026, 12, 31), 1), DateTime(2027, 1, 1));
+    expect(addDays(DateTime(2024, 2, 28), 1), DateTime(2024, 2, 29));
   });
 }

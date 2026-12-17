@@ -128,4 +128,77 @@ void main() {
       ]));
     });
   });
+
+  group('restore refuses data the app would never create', () {
+    late Repository repo;
+    setUp(() async => repo = await openTestRepo());
+    tearDown(() => repo.close());
+
+    Map<String, Object?> data({
+      List<Map<String, Object?>>? classes,
+      List<Map<String, Object?>>? students,
+      List<Map<String, Object?>>? attendance,
+    }) =>
+        {
+          'classes': classes ??
+              [
+                {'id': 1, 'name': 'X', 'archived': 0}
+              ],
+          'students': students ??
+              [
+                {'id': 1, 'class_id': 1, 'name': 'A', 'roll': 1, 'archived': 0}
+              ],
+          'attendance': attendance ?? [],
+        };
+
+    Future<void> refused(Map<String, Object?> d, String reason) async {
+      await expectLater(
+          repo.replaceAll(d),
+          throwsA(isA<FormatException>()
+              .having((e) => e.message, 'message', reason)));
+      expect((await repo.classes()).single.name, 'Keep');
+    }
+
+    test('each kind of bad data is refused and nothing changes', () async {
+      await repo.addClass('Keep');
+      await refused(data(classes: [], students: [], attendance: []),
+          'It has no classes.');
+      await refused(
+          data(classes: [
+            {'id': 1, 'name': 'X', 'archived': 0},
+            {'id': 2, 'name': ' x ', 'archived': 0},
+          ]),
+          'It has two classes with the same name.');
+      await refused(
+          data(classes: [
+            {'id': 1, 'name': 'X', 'archived': 2}
+          ]),
+          'It has invalid data.');
+      await refused(
+          data(students: [
+            {'id': 1, 'class_id': 1, 'name': 'A', 'roll': 1, 'archived': 5}
+          ]),
+          'It has invalid data.');
+      await refused(
+          data(classes: [
+            {'id': 1, 'name': 'X', 'archived': 0.0}
+          ]),
+          'It has invalid data.');
+      for (final bad in ['2026-02-31', '2026-13-01', '2026-00-00', '26-1-1']) {
+        await refused(
+            data(attendance: [
+              {'student_id': 1, 'date': bad, 'present': 1}
+            ]),
+            'It has invalid dates.');
+      }
+    });
+
+    test('an archived class may share a name with a current one', () async {
+      await repo.replaceAll(data(classes: [
+        {'id': 1, 'name': 'X', 'archived': 0},
+        {'id': 2, 'name': 'X', 'archived': 1},
+      ]));
+      expect(await repo.classes(), hasLength(1));
+    });
+  });
 }

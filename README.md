@@ -25,7 +25,7 @@ Built so that one teacher's attendance records never depend on someone else's ap
   If the app has no data yet and the chosen folder already holds a backup (reinstall, new phone), it offers to restore the newest usable one right away.
 - **Excel export.** Pick a From–To range (or This month, Last month, or Session from 1 April) and the classes to include.
   **Download Excel** saves straight into the backup folder (**Save directly to backup folder**, on by default). Untick it to get Android's "Save as" screen instead, which starts in the backup folder.
-  A file with the same name is replaced. **Share** sends the file straight to WhatsApp, Gmail and similar apps.
+  The file name includes the class names, the dates and a short code for the selected classes (e.g. `#4`), so exports of different selections never replace each other; re-exporting the same selection replaces the older copy. **Share** sends the file straight to WhatsApp, Gmail and similar apps.
   You get a register-style `.xlsx` with one sheet per class: students as rows, dates as columns (P/A), then Present / Absent / Days / %, and a per-day "Present" count.
   Only days on which attendance was taken become columns.
 - **Automatic backup.** After every change, the app writes

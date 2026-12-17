@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:excel/excel.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:upasthiti/services/excel_export.dart';
@@ -84,8 +86,73 @@ void main() {
     await repo.close();
   });
 
-  test('file name', () {
-    expect(exportFileName(DateTime(2026, 12, 1), DateTime(2026, 12, 16)),
-        'Attendance 2026-12-01 to 2026-12-16.xlsx');
+  test('file name: readable, always coded, never colliding, bounded', () {
+    final from = DateTime(2026, 12, 1), to = DateTime(2026, 12, 16);
+    ({int id, String name, bool archived}) c(int id, String name,
+            [bool archived = false]) =>
+        (id: id, name: name, archived: archived);
+    String f(List<({int id, String name, bool archived})> cs) =>
+        exportFileName(from, to, cs);
+
+    expect(f([c(4, '11-A Maths')]),
+        'Attendance 11-A Maths 2026-12-01 to 2026-12-16 #4.xlsx');
+    expect(f([c(7, '12-B Maths'), c(2, '11-A Maths')]),
+        'Attendance 12-B Maths, 11-A Maths 2026-12-01 to 2026-12-16 #2-7.xlsx');
+    expect(f([c(4, '11-A Maths', true)]),
+        'Attendance 11-A Maths (archived) 2026-12-01 to 2026-12-16 #4.xlsx');
+    expect(f([c(3, '12/B Maths #3')]),
+        'Attendance 12-B Maths -3 2026-12-01 to 2026-12-16 #3.xlsx');
+
+    // Pairs that could collide before are different now.
+    final pairs = [
+      ([c(3, '12/B Maths')], [c(8, '12-B Maths #3')]),
+      ([c(4, 'X', true)], [c(9, 'X')]), // archived vs new class, same name
+      ([c(5, 'A, B')], [c(1, 'A'), c(2, 'B')]),
+    ];
+    for (final (a, b) in pairs) {
+      expect(f(a), isNot(f(b)));
+    }
+    // Same selection, same name (re-export replaces the older copy); the
+    // code doesn't depend on order.
+    expect(f([c(2, 'A'), c(1, 'B')]), f([c(2, 'A'), c(1, 'B')]));
+    expect(selectionCode([2, 1]), selectionCode([1, 2]));
+
+    // Long selections: fixed-length hash, and the name stays bounded in
+    // bytes even with many classes and non-Latin names.
+    final many = [for (var i = 1; i <= 40; i++) c(i, 'कक्षा $i गणित विज्ञान')];
+    final name = f(many);
+    expect(name, contains(' #h'));
+    expect(utf8.encode(name).length, lessThan(200));
+    expect(selectionCode([for (var i = 1; i <= 40; i++) i]), hasLength(33));
+    // The pair GPT found colliding under the old 32-bit hash now differs.
+    expect(selectionCode([1, 2, 3, 12, 14, 19, 20, 22, 30, 31, 32, 33, 34]),
+        isNot(selectionCode([1, 2, 4, 6, 13, 18, 27, 30, 31, 32, 33, 34, 35])));
+    expect(selectionCode([1, 2, 3, 12, 14, 19, 20, 22]), '1-2-3-12-14-19-20-22');
+    expect(selectionCode([1, 2, 4, 6, 13, 18, 27, 30]), '1-2-4-6-13-18-27-30');
+    // Long selections really go through SHA-256, and different ones differ.
+    final longA = [for (var i = 1; i <= 20; i++) i];
+    final longB = [...longA.take(19), 21];
+    expect(([...longA]..sort()).join('-').length, greaterThan(40));
+    expect(selectionCode(longA), startsWith('h'));
+    expect(selectionCode(longB), startsWith('h'));
+    expect(selectionCode(longA), isNot(selectionCode(longB)));
+    expect(selectionCode([3, 1, 2]), '1-2-3');
+    expect(selectionCode([for (var i = 40; i >= 1; i--) i]),
+        selectionCode([for (var i = 1; i <= 40; i++) i]));
+    final huge = f([c(1, 'क' * 200)]);
+    expect(utf8.encode(huge).length, lessThan(200));
+    expect(huge, startsWith('Attendance कककक')); // shortened, not "1 classes"
+  });
+
+  test('reports() reads all classes in one go', () async {
+    final repo = await openTestRepo();
+    final a = await repo.addClass('A');
+    final b = await repo.addClass('B');
+    final s = await repo.addStudent(a, 'S');
+    await repo.setMark(s, '2026-12-01', true);
+    final r = await repo.reports([a, b], '2026-12-01', '2026-12-31');
+    expect(r.map((x) => x.className), ['A', 'B']);
+    expect(r.first.dates, ['2026-12-01']);
+    await repo.close();
   });
 }

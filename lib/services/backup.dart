@@ -17,6 +17,12 @@ const int keepBackups = 30;
 final RegExp backupNamePattern =
     RegExp(r'^upasthiti-backup-\d{4}-\d{2}-\d{2}\.json$');
 
+/// The previous good copy kept while a backup file is being replaced
+/// (`<backup name>.<stamp>.old`). Normally deleted moments later; if the app
+/// was killed mid-swap it is the complete copy of that day.
+final RegExp keptOldPattern =
+    RegExp(r'^(upasthiti-backup-\d{4}-\d{2}-\d{2}\.json)\.(\d+)\.old$');
+
 String backupFileName(DateTime day) => 'upasthiti-backup-${dayKey(day)}.json';
 
 /// Safety copy written before a restore. Not matched by [backupNamePattern],
@@ -311,12 +317,26 @@ class BackupService {
   Future<FoundBackup?> findBackup(String uri) async {
     final List<String> names;
     try {
-      names = (await folder.list(uri)).where(backupNamePattern.hasMatch).toList()
-        ..sort(); // date in name => chronological
+      // Day files and their kept .old copies (left if the app was killed
+      // mid-swap). Order: newest day first; within a day, the day file
+      // first, then its .old copies newest first, so a damaged or missing
+      // day file falls back to that day's complete copy before an older day.
+      names = (await folder.list(uri))
+          .where((n) => backupNamePattern.hasMatch(n) || keptOldPattern.hasMatch(n))
+          .toList()
+        ..sort((a, b) {
+          // Both start with "upasthiti-backup-yyyy-MM-dd".
+          final byDay = b.substring(17, 27).compareTo(a.substring(17, 27));
+          if (byDay != 0) return byDay;
+          final sa = _oldStamp(a), sb = _oldStamp(b);
+          if (sa == null) return sb == null ? 0 : -1;
+          if (sb == null) return 1;
+          return sb.compareTo(sa);
+        });
     } catch (_) {
       return null;
     }
-    for (final n in names.reversed) {
+    for (final n in names) {
       try {
         final bytes = await folder.read(uri, n);
         if (bytes == null) continue;
@@ -334,6 +354,12 @@ class BackupService {
       }
     }
     return null;
+  }
+
+  /// The stamp of a kept .old copy, or null for a normal day file.
+  static int? _oldStamp(String name) {
+    final m = keptOldPattern.firstMatch(name);
+    return m == null ? null : int.parse(m.group(2)!);
   }
 
   /// Writes an exported file straight into the backup folder (replacing a
@@ -402,7 +428,7 @@ class BackupService {
   }
 
   /// Whether the app has anything worth backing up.
-  Future<bool> hasData() async => !_isEmpty(await repo.dump());
+  Future<bool> hasData() => repo.hasAnyData();
 
   static bool _isEmpty(Map<String, Object?> data) =>
       (data['classes'] as List).isEmpty &&

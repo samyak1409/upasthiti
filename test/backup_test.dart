@@ -233,6 +233,61 @@ void main() {
     expect(svc.status.value.needsFolder, isFalse);
   });
 
+  test('discovery offers a kept .old copy only when its day file is missing',
+      () async {
+    final other = await openTestRepo();
+    await other.addClass('Kept');
+    final kept = await encodeBackup(other, now: DateTime(2026, 12, 5, 8));
+    await other.close();
+    // Day file missing (app killed mid-swap): its .old copy is offered.
+    folder.files['upasthiti-backup-2026-12-05.json.1764900000000.old'] = kept;
+    // Day file present: its .old leftover is ignored (and other apps' files
+    // that merely look similar are never considered).
+    folder.files[backupFileName(DateTime(2026, 12, 4))] = encodeBackupData({
+      'classes': [
+        {'id': 1, 'name': 'Day4', 'archived': 0}
+      ],
+      'students': [],
+      'attendance': [],
+    });
+    folder.files['upasthiti-backup-2026-12-04.json.1764800000000.old'] =
+        Uint8List.fromList(utf8.encode('stale'));
+    folder.files['report.pdf.123.old'] = Uint8List(0);
+
+    final found = await svc.findBackup('content://tree/x');
+    expect(found!.createdAt, DateTime(2026, 12, 5, 8));
+    expect(found.classes, 1);
+  });
+
+  test('a damaged day file falls back to that day\'s kept copy first',
+      () async {
+    Future<Uint8List> backupOf(String cls, DateTime at) async {
+      final r = await openTestRepo();
+      await r.addClass(cls);
+      final b = await encodeBackup(r, now: at);
+      await r.close();
+      return b;
+    }
+
+    folder.files[backupFileName(DateTime(2026, 12, 4))] =
+        await backupOf('Older day', DateTime(2026, 12, 4, 9));
+    folder.files[backupFileName(DateTime(2026, 12, 5))] =
+        Uint8List.fromList(utf8.encode('{"app":"upasthi')); // damaged
+    folder.files['upasthiti-backup-2026-12-05.json.100.old'] =
+        await backupOf('Kept older', DateTime(2026, 12, 5, 8));
+    folder.files['upasthiti-backup-2026-12-05.json.200.old'] =
+        await backupOf('Kept newer', DateTime(2026, 12, 5, 10));
+
+    final found = await svc.findBackup('content://tree/x');
+    expect(found!.createdAt, DateTime(2026, 12, 5, 10)); // newest kept copy
+
+    // A good day file is preferred over its .old copies.
+    folder.files[backupFileName(DateTime(2026, 12, 5))] =
+        await backupOf('Day file', DateTime(2026, 12, 5, 12));
+    expect((await svc.findBackup('content://tree/x'))!.createdAt,
+        DateTime(2026, 12, 5, 12));
+  });
+
   test('app with data: no restore offer when choosing a folder', () async {
     await repo.addClass('Mine');
     final other = await openTestRepo();

@@ -87,14 +87,7 @@ class MainActivity : FlutterActivity() {
                 val bytes: ByteArray = call.argument("bytes")!!
                 val dir = tree(uri) ?: throw IllegalStateException("Backup folder not found")
                 if (!hasAccess(uri)) throw IllegalStateException("No access to backup folder")
-                // octet-stream: providers never append or alter the extension.
-                val file = dir.findFile(name)
-                    ?: dir.createFile("application/octet-stream", name)
-                    ?: throw IllegalStateException("Could not create $name")
-                // "wt" = write + truncate, so an older, longer file is fully replaced.
-                contentResolver.openOutputStream(file.uri, "wt").use { out ->
-                    (out ?: throw IllegalStateException("Could not open $name")).write(bytes)
-                }
+                writeReplacing(dir, name, bytes)
                 true
             }
             "listFiles" -> background(result) {
@@ -112,6 +105,90 @@ class MainActivity : FlutterActivity() {
                 tree(call.argument("uri")!!)?.findFile(call.argument("name")!!)?.delete() ?: false
             }
             else -> result.notImplemented()
+        }
+    }
+
+    /**
+     * Writes [bytes] as [name] in [dir] without ever leaving a half-written
+     * file under a good file's name:
+     *
+     *   1. write the new data to "<name>.<stamp>.tmp" (old file untouched);
+     *   2. rename the old file to "<name>.<stamp>.old" (kept, complete);
+     *   3. rename the .tmp file to <name>;
+     *   4. only then delete this name's leftovers.
+     *
+     * Storage that can't rename files is refused with an error instead of
+     * risking an in-place overwrite; the old file stays untouched. If the
+     * app is killed between steps 2 and 3, [recoverOrphans] later restores
+     * the .old file (always complete: it was the previous good file).
+     * octet-stream: providers never append or alter the extension.
+     */
+    private fun writeReplacing(dir: DocumentFile, name: String, bytes: ByteArray) {
+        recoverOrphans(dir)
+        val existing = dir.findFile(name)
+        if (existing == null) {
+            val file = dir.createFile(OCTET, name)
+                ?: throw IllegalStateException("Could not create $name")
+            writeTo(file, bytes, name)
+            deleteLeftovers(dir, name)
+            return
+        }
+        val stamp = System.currentTimeMillis()
+        val tmpName = "$name.$stamp.tmp"
+        val tmp = dir.createFile(OCTET, tmpName)
+            ?: throw IllegalStateException("Could not create $tmpName")
+        try {
+            writeTo(tmp, bytes, tmpName)
+        } catch (e: Exception) {
+            tmp.delete() // incomplete; the old file is untouched
+            throw e
+        }
+        if (!existing.renameTo("$name.$stamp.old")) {
+            tmp.delete()
+            throw IllegalStateException(NO_RENAME)
+        }
+        if (!tmp.renameTo(name)) {
+            existing.renameTo(name) // put the old file back
+            throw IllegalStateException(NO_RENAME)
+        }
+        deleteLeftovers(dir, name)
+    }
+
+    /**
+     * For each backup ("upasthiti-backup-<date>.json") whose file is missing
+     * but which has a "<name>.<stamp>.old" leftover, renames the newest .old
+     * back to the real name. Only Upasthiti's own backup files are touched;
+     * nothing else in the folder is ever renamed.
+     */
+    private fun recoverOrphans(dir: DocumentFile) {
+        val files = dir.listFiles()
+        val present = files.mapNotNull { it.name }.toSet()
+        files
+            .mapNotNull { f -> f.name?.let { OWN_OLD.matchEntire(it) }?.let { it to f } }
+            .filter { (m, _) -> m.groupValues[1] !in present }
+            .groupBy({ (m, _) -> m.groupValues[1] }) { (m, f) -> m.groupValues[2].toLong() to f }
+            .forEach { (base, olds) -> olds.maxBy { it.first }.second.renameTo(base) }
+    }
+
+    /**
+     * Deletes "<name>.<stamp>.tmp|old" leftovers of exactly [name] (files
+     * this app created); only called once <name> holds the new data.
+     */
+    private fun deleteLeftovers(dir: DocumentFile, name: String) {
+        val prefix = "$name."
+        dir.listFiles().forEach { f ->
+            val n = f.name ?: return@forEach
+            if (n.startsWith(prefix) &&
+                STAMP_SUFFIX.matches(n.substring(prefix.length))) {
+                f.delete()
+            }
+        }
+    }
+
+    private fun writeTo(file: DocumentFile, bytes: ByteArray, label: String) {
+        // "wt" = write + truncate.
+        contentResolver.openOutputStream(file.uri, "wt").use { out ->
+            (out ?: throw IllegalStateException("Could not open $label")).write(bytes)
         }
     }
 
@@ -191,6 +268,12 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val CHANNEL = "upasthiti/storage"
+        private const val OCTET = "application/octet-stream"
+        private val OWN_OLD =
+            Regex("""^(upasthiti-backup-\d{4}-\d{2}-\d{2}\.json)\.(\d+)\.old$""")
+        private val STAMP_SUFFIX = Regex("""^\d+\.(tmp|old)$""")
+        private const val NO_RENAME =
+            "This folder doesn't support safe backups. Choose another folder."
         private const val REQ_FOLDER = 4101
         private const val REQ_FILE = 4102
         private const val REQ_SAVE = 4103

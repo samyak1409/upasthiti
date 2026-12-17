@@ -177,4 +177,10 @@ void main() {
     expect(await repo.classNamesInUse(),
         {'11-a maths', '12-b maths', '11-a maths 2027'});
   });
+
+  test('hasAnyData is false only for a completely empty database', () async {
+    expect(await repo.hasAnyData(), isFalse);
+    await repo.addClass('X');
+    expect(await repo.hasAnyData(), isTrue);
+  });
 }

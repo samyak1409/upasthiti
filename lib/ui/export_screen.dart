@@ -60,7 +60,7 @@ class _ExportScreenState extends State<ExportScreen> {
   Future<void> _pickRange() async {
     final r = await showDateRangePicker(
       context: context,
-      firstDate: DateTime(2000),
+      firstDate: firstDay,
       lastDate: today(),
       initialDateRange: _range,
       helpText: 'Export attendance from – to',
@@ -74,15 +74,28 @@ class _ExportScreenState extends State<ExportScreen> {
   void _quick(DateTime start, DateTime end) =>
       setState(() => _range = DateTimeRange(start: start, end: end));
 
-  Future<List<int>> _buildFile() async {
+  /// Everything an export needs, fixed at the moment of the tap, so
+  /// changing the selection during a slow export can't mix two requests.
+  ({List<SchoolClass> classes, DateTime from, DateTime to}) _request() => (
+        classes: _classes!.where((c) => _selected.contains(c.id)).toList(),
+        from: _range.start,
+        to: _range.end,
+      );
+
+  Future<List<int>> _buildFile(
+      ({List<SchoolClass> classes, DateTime from, DateTime to}) req) async {
     final repo = AppScope.of(context).repo;
-    final classes = _classes!.where((c) => _selected.contains(c.id)).toList();
-    final from = dayKey(_range.start), to = dayKey(_range.end);
-    final reports = [
-      for (final c in classes) await repo.report(c.id, from, to),
-    ];
-    return buildWorkbook(reports, _range.start, _range.end);
+    final reports = await repo.reports([for (final c in req.classes) c.id],
+        dayKey(req.from), dayKey(req.to));
+    return buildWorkbook(reports, req.from, req.to);
   }
+
+  String _fileName(
+          ({List<SchoolClass> classes, DateTime from, DateTime to}) req) =>
+      exportFileName(req.from, req.to, [
+        for (final c in req.classes)
+          (id: c.id, name: c.name, archived: c.archived),
+      ]);
 
   Future<void> _run(Future<void> Function() work) async {
     if (_busy || _selected.isEmpty) return;
@@ -97,9 +110,10 @@ class _ExportScreenState extends State<ExportScreen> {
   }
 
   Future<void> _download() => _run(() async {
+        final req = _request();
         final backup = AppScope.of(context).backup;
-        final name = exportFileName(_range.start, _range.end);
-        final bytes = Uint8List.fromList(await _buildFile());
+        final name = _fileName(req);
+        final bytes = Uint8List.fromList(await _buildFile(req));
         if (_direct) {
           await backup.saveToFolder(name, bytes);
           if (mounted) {
@@ -114,17 +128,16 @@ class _ExportScreenState extends State<ExportScreen> {
       });
 
   Future<void> _share() => _run(() async {
-        final bytes = await _buildFile();
+        final req = _request();
+        final bytes = await _buildFile(req);
         final dir = Directory('${(await getTemporaryDirectory()).path}/exports');
         if (await dir.exists()) await dir.delete(recursive: true);
         await dir.create(recursive: true);
-        final file =
-            File('${dir.path}/${exportFileName(_range.start, _range.end)}');
+        final file = File('${dir.path}/${_fileName(req)}');
         await file.writeAsBytes(bytes, flush: true);
         await SharePlus.instance.share(ShareParams(
           files: [XFile(file.path, mimeType: _xlsxMime)],
-          subject:
-              'Attendance ${mediumDay(_range.start)} to ${mediumDay(_range.end)}',
+          subject: 'Attendance ${mediumDay(req.from)} to ${mediumDay(req.to)}',
         ));
       });
 

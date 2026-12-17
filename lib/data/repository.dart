@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'dates.dart';
 import 'models.dart';
 import 'roll_rules.dart';
 import 'student_list_parser.dart';
@@ -390,15 +391,28 @@ class Repository extends ChangeNotifier {
   /// Data for the Excel export of one class between [from] and [to]
   /// (inclusive day keys). Includes every active student, plus archived
   /// students who have at least one mark in the range.
-  Future<ClassReport> report(int classId, String from, String to) async {
-    final cls = await classById(classId);
-    final studentRows = await _db.rawQuery('''
+  Future<ClassReport> report(int classId, String from, String to) =>
+      _db.transaction((txn) => _report(txn, classId, from, to));
+
+  /// All reports read in one transaction: one consistent snapshot.
+  Future<List<ClassReport>> reports(
+          List<int> classIds, String from, String to) =>
+      _db.transaction((txn) async => [
+            for (final id in classIds) await _report(txn, id, from, to),
+          ]);
+
+  static Future<ClassReport> _report(
+      DatabaseExecutor db, int classId, String from, String to) async {
+    final clsRows =
+        await db.query('classes', where: 'id = ?', whereArgs: [classId]);
+    final cls = clsRows.isEmpty ? null : _classFromRow(clsRows.first);
+    final studentRows = await db.rawQuery('''
       SELECT * FROM students
       WHERE class_id = ?
         AND (archived = 0 OR id IN (
           SELECT student_id FROM attendance WHERE date BETWEEN ? AND ?))
       ORDER BY $_orderStudents''', [classId, from, to]);
-    final markRows = await _db.rawQuery('''
+    final markRows = await db.rawQuery('''
       SELECT a.student_id, a.date, a.present FROM attendance a
       JOIN students s ON s.id = a.student_id
       WHERE s.class_id = ? AND a.date BETWEEN ? AND ?''', [classId, from, to]);
@@ -438,12 +452,21 @@ class Repository extends ChangeNotifier {
   // --------------------------------------------------------- backup/restore
 
   /// Every class, student and mark, as plain JSON-ready maps.
-  Future<Map<String, Object?>> dump() async {
-    return {
-      'classes': await _db.query('classes', orderBy: 'id'),
-      'students': await _db.query('students', orderBy: 'id'),
-      'attendance': await _db.query('attendance', orderBy: 'date, student_id'),
-    };
+  /// Read in one transaction, so it is a consistent snapshot even if a
+  /// save happens at the same moment.
+  Future<Map<String, Object?>> dump() => _db.transaction((txn) async => {
+        'classes': await txn.query('classes', orderBy: 'id'),
+        'students': await txn.query('students', orderBy: 'id'),
+        'attendance':
+            await txn.query('attendance', orderBy: 'date, student_id'),
+      });
+
+  /// Whether there is any data at all (cheap: stops at the first row).
+  Future<bool> hasAnyData() async {
+    final r = await _db.rawQuery('SELECT '
+        'EXISTS(SELECT 1 FROM classes) OR EXISTS(SELECT 1 FROM students) '
+        'OR EXISTS(SELECT 1 FROM attendance) AS any_data');
+    return (r.first['any_data'] as int) == 1;
   }
 
   /// Replaces ALL data with [data] (as produced by [dump]) in one
@@ -452,9 +475,29 @@ class Repository extends ChangeNotifier {
     final classes = _rows(data, 'classes');
     final students = _rows(data, 'students');
     final attendance = _rows(data, 'attendance');
-    // Same rules as when adding students, checked up front so the user gets
-    // a clear reason (the database would reject some of these on its own).
+    // Same rules as when adding data in the app, checked up front so the
+    // user gets a clear reason (the database would reject some on its own).
+    if (classes.isEmpty) {
+      throw const FormatException('It has no classes.');
+    }
+    final currentNames = <String>{};
+    for (final c in classes) {
+      final name = c['name'];
+      if (name is! String || _clean(name).isEmpty) {
+        throw const FormatException('It has invalid class names.');
+      }
+      if (!_isFlag(c['archived'])) {
+        throw const FormatException('It has invalid data.');
+      }
+      if ((c['archived'] ?? 0) == 0 &&
+          !currentNames.add(_clean(name).toLowerCase())) {
+        throw const FormatException('It has two classes with the same name.');
+      }
+    }
     for (final st in students) {
+      if (!_isFlag(st['archived'])) {
+        throw const FormatException('It has invalid data.');
+      }
       final roll = st['roll'];
       if (roll is! int || roll < 1 || roll > maxRollNumber) {
         throw const FormatException('It has missing or invalid roll numbers.');
@@ -487,12 +530,12 @@ class Repository extends ChangeNotifier {
       }
       for (final a in attendance) {
         final date = a['date'] as String;
-        if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(date)) {
-          throw FormatException('Bad date in backup: $date');
+        if (!_isRealDay(date)) {
+          throw const FormatException('It has invalid dates.');
         }
         final present = a['present'] as int;
         if (present != 0 && present != 1) {
-          throw FormatException('Bad mark in backup: $present');
+          throw const FormatException('It has invalid data.');
         }
         batch.insert('attendance', {
           'student_id': a['student_id'] as int,
@@ -513,6 +556,19 @@ class Repository extends ChangeNotifier {
       }
     });
     notifyListeners();
+  }
+
+  /// `archived` must be 0 or 1 (missing means 0).
+  static bool _isFlag(Object? v) => v == null || (v is int && (v == 0 || v == 1));
+
+  /// A real calendar day in `yyyy-MM-dd` form (e.g. not 2026-02-31).
+  static bool _isRealDay(String key) {
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(key)) return false;
+    try {
+      return dayKey(parseDayKey(key)) == key;
+    } catch (_) {
+      return false;
+    }
   }
 
   static List<Map<String, Object?>> _rows(Map<String, Object?> data, String k) {

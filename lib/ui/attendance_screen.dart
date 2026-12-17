@@ -35,12 +35,15 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   /// Writes are chained so they reach the database in tap order.
   Future<void> _writes = Future.value();
 
-  Repository get _repo => AppScope.of(context).repo;
+  /// Taken once, so queued saves never depend on this screen still being
+  /// open: a tap made just before going Back is still written.
+  late final Repository _repo;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_loading && _loadGen == 0) _load();
+  void initState() {
+    super.initState();
+    _repo = AppScope.of(context).repo;
+    _load();
   }
 
   Future<void> _load() async {
@@ -122,7 +125,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
 
   void _goTo(DateTime d) {
     final day = dateOnly(d);
-    if (day.isAfter(today())) return;
+    if (day.isAfter(today()) || day.isBefore(firstDay)) return;
     setState(() {
       _date = day;
       _loading = true;
@@ -134,7 +137,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     final picked = await showDatePicker(
       context: context,
       initialDate: _date,
-      firstDate: DateTime(2000),
+      firstDate: firstDay,
       lastDate: today(),
     );
     if (picked != null) _goTo(picked);
@@ -177,8 +180,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 IconButton(
                   tooltip: 'Previous day',
                   icon: const Icon(Icons.chevron_left),
-                  onPressed: () =>
-                      _goTo(_date.subtract(const Duration(days: 1))),
+                  onPressed: isSameDay(_date, firstDay)
+                      ? null
+                      : () => _goTo(addDays(_date, -1)),
                 ),
                 Expanded(
                   child: TextButton(
@@ -199,7 +203,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                   icon: const Icon(Icons.chevron_right),
                   onPressed: isToday
                       ? null
-                      : () => _goTo(_date.add(const Duration(days: 1))),
+                      : () => _goTo(addDays(_date, 1)),
                 ),
               ],
             ),

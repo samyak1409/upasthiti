@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:excel/excel.dart';
 
 import '../data/dates.dart';
@@ -150,6 +153,57 @@ String _uniqueSheetName(String raw, Set<String> used) {
   return name;
 }
 
-/// File name like "Attendance 2026-12-01 to 2026-12-16.xlsx".
-String exportFileName(DateTime from, DateTime to) =>
-    'Attendance ${dayKey(from)} to ${dayKey(to)}.xlsx';
+/// File name like
+/// "Attendance 11-A Maths 2026-12-01 to 2026-12-16 #4.xlsx".
+///
+/// The `#…` code identifies the selected classes, so two different
+/// selections never get the same name (an export is never silently replaced
+/// by an unrelated one), while re-exporting the same selection and dates
+/// gives the same name. The readable part is capped in bytes, so the whole
+/// name stays well under Android's 255-byte limit.
+String exportFileName(DateTime from, DateTime to,
+    List<({int id, String name, bool archived})> classes) {
+  final labels = [
+    for (final c in classes)
+      '${c.name.replaceAll(RegExp(r'[\\/:*?"<>|#]'), '-').trim()}'
+          '${c.archived ? ' (archived)' : ''}',
+  ];
+  var who = labels.join(', ');
+  if (_bytes(who) > _maxLabelBytes) {
+    if (labels.length == 1) {
+      who = _cutToBytes(who, _maxLabelBytes); // one very long class name
+    } else {
+      who = '${labels.first} and ${labels.length - 1} more';
+      if (_bytes(who) > _maxLabelBytes) who = '${labels.length} classes';
+    }
+  }
+  return 'Attendance $who ${dayKey(from)} to ${dayKey(to)} '
+      '#${selectionCode([for (final c in classes) c.id])}.xlsx';
+}
+
+const int _maxLabelBytes = 120;
+
+int _bytes(String s) => utf8.encode(s).length;
+
+/// The longest prefix of [s] (whole characters) that fits in [max] bytes.
+String _cutToBytes(String s, int max) {
+  final out = StringBuffer();
+  for (final r in s.runes) {
+    final ch = String.fromCharCode(r);
+    if (_bytes('$out$ch') > max) break;
+    out.write(ch);
+  }
+  return out.toString().trim();
+}
+
+/// Code for a set of class IDs. Normally the sorted IDs themselves ("4",
+/// "2-5-7"), which is unique by construction. Only for very long lists,
+/// "h" + 128 bits of SHA-256 of that list (32 hex characters): a different
+/// selection with the same code is practically impossible. The "h" keeps
+/// the two forms apart.
+String selectionCode(List<int> ids) {
+  final text = ([...ids]..sort()).join('-');
+  if (text.length <= 40) return text;
+  final digest = sha256.convert(utf8.encode(text)).bytes.take(16);
+  return 'h${digest.map((b) => b.toRadixString(16).padLeft(2, '0')).join()}';
+}
