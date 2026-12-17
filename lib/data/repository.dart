@@ -462,8 +462,10 @@ class Repository extends ChangeNotifier {
       });
 
   /// Whether there is any data at all (cheap: stops at the first row).
-  Future<bool> hasAnyData() async {
-    final r = await _db.rawQuery('SELECT '
+  Future<bool> hasAnyData() => _hasAnyData(_db);
+
+  static Future<bool> _hasAnyData(DatabaseExecutor db) async {
+    final r = await db.rawQuery('SELECT '
         'EXISTS(SELECT 1 FROM classes) OR EXISTS(SELECT 1 FROM students) '
         'OR EXISTS(SELECT 1 FROM attendance) AS any_data');
     return (r.first['any_data'] as int) == 1;
@@ -471,7 +473,11 @@ class Repository extends ChangeNotifier {
 
   /// Replaces ALL data with [data] (as produced by [dump]) in one
   /// transaction: if anything is invalid, nothing changes.
-  Future<void> replaceAll(Map<String, Object?> data) async {
+  /// With [onlyIfEmpty], the check that there are no classes, students or
+  /// marks happens inside the same transaction, nothing is deleted, and it
+  /// returns false (changing nothing) if any data exists.
+  Future<bool> replaceAll(Map<String, Object?> data,
+      {bool onlyIfEmpty = false}) async {
     final classes = _rows(data, 'classes');
     final students = _rows(data, 'students');
     final attendance = _rows(data, 'attendance');
@@ -507,7 +513,10 @@ class Repository extends ChangeNotifier {
         throw const FormatException('It has invalid student names.');
       }
     }
-    await _db.transaction((txn) async {
+    final done = await _db.transaction((txn) async {
+      if (onlyIfEmpty) {
+        if (await _hasAnyData(txn)) return false;
+      }
       await txn.delete('attendance');
       await txn.delete('students');
       await txn.delete('classes');
@@ -554,8 +563,10 @@ class Repository extends ChangeNotifier {
         throw const FormatException(
             'It has the same roll number twice in a class.');
       }
+      return true;
     });
-    notifyListeners();
+    if (done) notifyListeners();
+    return done;
   }
 
   /// `archived` must be 0 or 1 (missing means 0).

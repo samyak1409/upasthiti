@@ -7,19 +7,19 @@ import 'helpers.dart';
 
 void main() {
   test('one name per line, in order; blank lines skipped, spaces tidied', () {
-    expect(parseStudentNames('Aarav Sharma\r\n\n  Diya   Patel  \n'),
-        ['Aarav Sharma', 'Diya Patel']);
+    expect(parseStudentNames('Aditi Sharma\r\n\n  Diya   Patel  \n'),
+        ['Aditi Sharma', 'Diya Patel']);
   });
 
   test('a name may not start with a digit; nothing is changed silently', () {
-    expect(nameProblem('Aarav'), isNull);
-    expect(nameProblem('Aarav 2'), isNull);
-    expect(nameProblem('1. Aarav'), "A name can't start with a number.");
+    expect(nameProblem('Aditi'), isNull);
+    expect(nameProblem('Aditi 2'), isNull);
+    expect(nameProblem('1. Aditi'), "A name can't start with a number.");
     expect(nameProblem('3D Kumar'), "A name can't start with a number.");
     expect(nameProblem('  '), 'Name is required.');
 
-    final names = parseStudentNames('Aarav\n2. Diya\nKabir\n4 Meera');
-    expect(names, ['Aarav', '2. Diya', 'Kabir', '4 Meera']); // kept as typed
+    final names = parseStudentNames('Aditi\n2. Diya\nKavya\n4 Meera');
+    expect(names, ['Aditi', '2. Diya', 'Kavya', '4 Meera']); // kept as typed
     expect(nameProblems(names), [
       'Line 2 starts with a number. Type names only.',
       'Line 4 starts with a number. Type names only.',

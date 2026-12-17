@@ -14,7 +14,7 @@ Built so that one teacher's attendance records never depend on someone else's ap
 ## Features
 
 - **Multiple classes.** Add, rename, archive and restore classes. Two current classes can't have the same name.
-- **Students.** One **Add students** button: type or paste names, one per line, in roll order. The app numbers them from the next free roll number. A name can't start with a digit, so a pasted numbered list (`1. Aarav`) is flagged for you to fix, never changed silently. Every student has a roll number, 1–999, unique among the class's current students; tap a student to edit their name or roll number.
+- **Students.** One **Add students** button: type or paste names, one per line, in roll order. The app numbers them from the next free roll number. A name can't start with a digit, so a pasted numbered list (`1. Aditi`) is flagged for you to fix, never changed silently. Every student has a roll number, 1–999, unique among the class's current students; tap a student to edit their name or roll number.
   Removing a student (after a short confirmation) hides them from daily marking but **keeps their past attendance**. You can restore them later, or delete them permanently from the "Removed students" section.
 - **Day-wise attendance.** Opens on today; use the arrows or the calendar to fill in past days (future days are blocked).
   Students start *unmarked*. Tapping a student toggles them between **P** and **A**; a long press clears the mark.
@@ -26,12 +26,20 @@ Built so that one teacher's attendance records never depend on someone else's ap
 - **Excel export.** Pick a From–To range (or This month, Last month, or Session from 1 April) and the classes to include.
   **Download Excel** saves straight into the backup folder (**Save directly to backup folder**, on by default). Untick it to get Android's "Save as" screen instead, which starts in the backup folder.
   The file name includes the class names, the dates and a short code for the selected classes (e.g. `#4`), so exports of different selections never replace each other; re-exporting the same selection replaces the older copy. **Share** sends the file straight to WhatsApp, Gmail and similar apps.
-  You get a register-style `.xlsx` with one sheet per class: students as rows, dates as columns (P/A), then Present / Absent / Days / %, and a per-day "Present" count.
+  You get a register-style `.xlsx` with one sheet per class: students as rows, dates as columns (P/A), then Present / Absent / Days / %.
+  **Excel options** (all on by default, remembered): low attendance (below 75%) in red; daily totals (Present / Absent / % present per day); a clearer grid (weekdays, borders, shaded absences, % as `85.7%`, legend); and a summary sheet when exporting several classes.
+  After downloading, the message has an **Open** button that opens the file in an Excel app.
   Only days on which attendance was taken become columns.
 - **Automatic backup.** After every change, the app writes
   `upasthiti-backup-YYYY-MM-DD.json` there and keeps the last 30 days that had changes. Before a restore, the app's current data is saved in the folder as `upasthiti-before-restore-….json`, so picking the wrong file can be undone. **Share latest backup** sends a fresh copy to Google Drive, email or WhatsApp, which protects against losing the phone. Restoring from such a file moves everything to a new phone.
   A private copy is also kept inside the app, and Android's own app backup includes the database.
-- Dark UI, no internet permission, no accounts, no ads, no analytics.
+- Dark UI with text 25% larger than Android's default (the phone's own font-size setting still applies on top), no internet permission, no accounts, no ads, no analytics.
+
+## Maker's mark and sample data
+
+Every full screen ends with `CRAFTED WITH ♥ BY SAMYAK`, the same mark and behaviour as in Samyak's alarm apps. A single tap on SAMYAK opens samyak1409.github.io after a 1 s wait. **Seven quick taps** on the mark (each within 1 s of the last) load **sample data for testing**, but **only if the app has no data, a backup folder is chosen, and that folder holds no backup files** (pick a new, empty folder for testing); then a toast confirms it. Otherwise the taps do nothing, so real data and backups are never touched.
+
+The sample data has four Maths classes (11-A, 11-B, 12-A, 12-B) with 30–40 students each, attendance for the last 30 days (never today), Tuesdays and 2–3 random other days as holidays, a few students below 75%, one student who left mid-month, and one archived class.
 
 ## Tech
 

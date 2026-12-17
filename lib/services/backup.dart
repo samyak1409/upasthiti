@@ -95,7 +95,8 @@ class FoundBackup {
 abstract class BackupFolder {
   Future<String?> pickFolder();
   Future<String?> folderName(String uri);
-  Future<void> write(String uri, String name, Uint8List bytes);
+  /// Writes (or safely replaces) a file; returns its content URI.
+  Future<String?> write(String uri, String name, Uint8List bytes);
   Future<List<String>> list(String uri);
   Future<void> delete(String uri, String name);
 
@@ -105,9 +106,12 @@ abstract class BackupFolder {
 
   /// Opens Android's "Save as" screen (starting in [initialFolderUri] when
   /// possible) and writes [bytes] to the chosen file.
-  /// Returns false if the user cancelled.
-  Future<bool> saveAs(String name, String mimeType, Uint8List bytes,
+  /// Returns the saved file's content URI, or null if the user cancelled.
+  Future<String?> saveAs(String name, String mimeType, Uint8List bytes,
       {String? initialFolderUri});
+
+  /// Opens a saved file in an app that can show it (e.g. an Excel viewer).
+  Future<void> open(String fileUri, String mimeType);
 }
 
 class AndroidBackupFolder implements BackupFolder {
@@ -121,8 +125,9 @@ class AndroidBackupFolder implements BackupFolder {
       _ch.invokeMethod<String>('folderName', {'uri': uri});
 
   @override
-  Future<void> write(String uri, String name, Uint8List bytes) =>
-      _ch.invokeMethod('writeFile', {'uri': uri, 'name': name, 'bytes': bytes});
+  Future<String?> write(String uri, String name, Uint8List bytes) =>
+      _ch.invokeMethod<String>(
+          'writeFile', {'uri': uri, 'name': name, 'bytes': bytes});
 
   @override
   Future<List<String>> list(String uri) async =>
@@ -140,15 +145,18 @@ class AndroidBackupFolder implements BackupFolder {
   Future<Uint8List?> pickFile() => _ch.invokeMethod<Uint8List>('pickFile');
 
   @override
-  Future<bool> saveAs(String name, String mimeType, Uint8List bytes,
-          {String? initialFolderUri}) async =>
-      (await _ch.invokeMethod<bool>('saveAs', {
+  Future<String?> saveAs(String name, String mimeType, Uint8List bytes,
+          {String? initialFolderUri}) =>
+      _ch.invokeMethod<String>('saveAs', {
         'name': name,
         'mime': mimeType,
         'bytes': bytes,
         'initialUri': initialFolderUri,
-      })) ??
-      false;
+      });
+
+  @override
+  Future<void> open(String fileUri, String mimeType) =>
+      _ch.invokeMethod('openFile', {'uri': fileUri, 'mime': mimeType});
 }
 
 /// Snapshot of backup state for the UI.
@@ -312,6 +320,19 @@ class BackupService {
     return true;
   }
 
+  /// Whether the folder holds any backup file at all (a day file or a kept
+  /// .old copy), judged by name only, without reading it. Returns true when
+  /// the folder can't be listed, so callers that must not overwrite backups
+  /// refuse whenever in doubt.
+  Future<bool> hasBackupFiles(String uri) async {
+    try {
+      return (await folder.list(uri)).any(
+          (n) => backupNamePattern.hasMatch(n) || keptOldPattern.hasMatch(n));
+    } catch (_) {
+      return true;
+    }
+  }
+
   /// The newest backup in the folder that can be read and isn't empty, or
   /// null. Damaged or empty files are skipped.
   Future<FoundBackup?> findBackup(String uri) async {
@@ -363,12 +384,13 @@ class BackupService {
   }
 
   /// Writes an exported file straight into the backup folder (replacing a
-  /// file of the same name). Throws if the folder is not usable.
-  Future<void> saveToFolder(String name, Uint8List bytes) async {
+  /// file of the same name) and returns its content URI. Throws if the
+  /// folder is not usable.
+  Future<String?> saveToFolder(String name, Uint8List bytes) async {
     final uri = status.value.folderUri;
     if (uri == null) throw StateError('No backup folder chosen.');
     try {
-      await folder.write(uri, name, bytes);
+      return await folder.write(uri, name, bytes);
     } catch (_) {
       await recheckFolder();
       rethrow;

@@ -9,6 +9,7 @@ import '../data/repository.dart';
 import 'common.dart';
 import 'students_screen.dart';
 import 'theme.dart';
+import 'crafted_by.dart';
 
 /// Marks attendance for one class on one day.
 ///
@@ -121,7 +122,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   void _write(Future<void> Function() op) {
     _writes = _writes.then((_) => op()).catchError((Object e) {
       if (!mounted) return;
-      showMessage(context, 'Could not save. ${errorText(e)}');
+      showError(context, errorText(e), title: 'Could not save');
       _load(); // show what is really stored
     });
   }
@@ -207,6 +208,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     final unmarked = _students.where((s) => !_marks.containsKey(s.id)).length;
 
     return Scaffold(
+      // Maker's mark, pinned at the foot of every full screen.
+      bottomNavigationBar: const CraftedBy(),
       appBar: AppBar(
         title: Text(_className),
         actions: [

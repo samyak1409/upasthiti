@@ -25,11 +25,11 @@ void main() {
 
   test('students sorted by roll', () async {
     final c = await repo.addClass('X');
-    await repo.addStudent(c, 'Zed', roll: 2);
+    await repo.addStudent(c, 'Zoya', roll: 2);
     await repo.addStudent(c, 'Bob', roll: 1);
     await repo.addStudent(c, 'Cat', roll: 10);
     await repo.addStudent(c, 'Amy'); // next number: 11
-    expect((await repo.students(c)).map((s) => s.name), ['Bob', 'Zed', 'Cat', 'Amy']);
+    expect((await repo.students(c)).map((s) => s.name), ['Bob', 'Zoya', 'Cat', 'Amy']);
     expect(await repo.maxRoll(c), 11);
   });
 

@@ -12,6 +12,7 @@ import '../data/repository.dart';
 import '../services/backup.dart';
 import '../services/excel_export.dart';
 import 'common.dart';
+import 'crafted_by.dart';
 
 /// Pick classes and a date range, get an Excel file to share or save.
 class ExportScreen extends StatefulWidget {
@@ -38,6 +39,13 @@ class _ExportScreenState extends State<ExportScreen> {
   static const _xlsxMime =
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
+  /// What goes into the Excel file. All on by default; remembered.
+  ExcelOptions _opts = const ExcelOptions();
+  static const _kLowRed = 'excel_low_in_red';
+  static const _kTotals = 'excel_daily_totals';
+  static const _kGrid = 'excel_clearer_grid';
+  static const _kSummary = 'excel_summary_sheet';
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -49,9 +57,17 @@ class _ExportScreenState extends State<ExportScreen> {
     final archived = await repo.classes(archived: true);
     // On by default; only an explicit untick turns it off.
     final direct = await repo.getMeta(_kDirect) != '0';
+    // Each option is on unless it was explicitly turned off.
+    final opts = ExcelOptions(
+      lowInRed: await repo.getMeta(_kLowRed) != '0',
+      dailyTotals: await repo.getMeta(_kTotals) != '0',
+      clearerGrid: await repo.getMeta(_kGrid) != '0',
+      summarySheet: await repo.getMeta(_kSummary) != '0',
+    );
     if (!mounted) return;
     setState(() {
       _direct = direct;
+      _opts = opts;
       _classes = [...active, ...archived];
       _selected.addAll(active.map((c) => c.id));
     });
@@ -76,22 +92,23 @@ class _ExportScreenState extends State<ExportScreen> {
 
   /// Everything an export needs, fixed at the moment of the tap, so
   /// changing the selection during a slow export can't mix two requests.
-  ({List<SchoolClass> classes, DateTime from, DateTime to}) _request() => (
+  _Request _request() => (
         classes: _classes!.where((c) => _selected.contains(c.id)).toList(),
         from: _range.start,
         to: _range.end,
+        options: _opts,
       );
 
   Future<List<int>> _buildFile(
-      ({List<SchoolClass> classes, DateTime from, DateTime to}) req) async {
+      _Request req) async {
     final repo = AppScope.of(context).repo;
     final reports = await repo.reports([for (final c in req.classes) c.id],
         dayKey(req.from), dayKey(req.to));
-    return buildWorkbook(reports, req.from, req.to);
+    return buildWorkbook(reports, req.from, req.to, options: req.options);
   }
 
   String _fileName(
-          ({List<SchoolClass> classes, DateTime from, DateTime to}) req) =>
+          _Request req) =>
       exportFileName(req.from, req.to, [
         for (final c in req.classes)
           (id: c.id, name: c.name, archived: c.archived),
@@ -103,7 +120,7 @@ class _ExportScreenState extends State<ExportScreen> {
     try {
       await work();
     } catch (e) {
-      if (mounted) showMessage(context, 'Export failed. ${errorText(e)}');
+      if (mounted) await showError(context, errorText(e), title: 'Export failed');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -114,17 +131,20 @@ class _ExportScreenState extends State<ExportScreen> {
         final backup = AppScope.of(context).backup;
         final name = _fileName(req);
         final bytes = Uint8List.fromList(await _buildFile(req));
+        final String? fileUri;
+        final String where;
         if (_direct) {
-          await backup.saveToFolder(name, bytes);
-          if (mounted) {
-            showMessage(context,
-                'Saved to ${backup.status.value.folderName ?? 'backup folder'}: $name');
-          }
+          fileUri = await backup.saveToFolder(name, bytes);
+          where = 'Saved to ${backup.status.value.folderName ?? 'the backup folder'} as\n$name';
         } else {
-          final saved = await backup.folder.saveAs(name, _xlsxMime, bytes,
+          fileUri = await backup.folder.saveAs(name, _xlsxMime, bytes,
               initialFolderUri: backup.status.value.folderUri);
-          if (saved && mounted) showMessage(context, 'Saved $name');
+          if (fileUri == null) return; // cancelled
+          where = 'Saved.'; // the name may have been changed in Save as
         }
+        if (!mounted) return;
+        // Not awaited, so the screen stops showing "busy" behind it.
+        _showSaved(backup, where, fileUri);
       });
 
   Future<void> _share() => _run(() async {
@@ -141,6 +161,43 @@ class _ExportScreenState extends State<ExportScreen> {
         ));
       });
 
+  /// "Saved" dialog: where the file went, with Close and (if possible) Open.
+  Future<void> _showSaved(
+      BackupService backup, String where, String? fileUri) async {
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Saved'),
+        content: Text(where),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Close')),
+          if (fileUri != null)
+            FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Open')),
+        ],
+      ),
+    );
+    if (open == true && fileUri != null && mounted) {
+      await _open(backup, fileUri);
+    }
+  }
+
+  Future<void> _open(BackupService backup, String fileUri) async {
+    try {
+      await backup.folder.open(fileUri, _xlsxMime);
+    } catch (e) {
+      if (mounted) await showError(context, errorText(e), title: 'Could not open');
+    }
+  }
+
+  Future<void> _setOption(String key, bool v, ExcelOptions next) async {
+    setState(() => _opts = next);
+    await AppScope.of(context).repo.setMeta(key, v ? '1' : '0');
+  }
+
   Future<void> _setDirect(bool v) async {
     setState(() => _direct = v);
     await AppScope.of(context).repo.setMeta(_kDirect, v ? '1' : '0');
@@ -152,6 +209,8 @@ class _ExportScreenState extends State<ExportScreen> {
     final now = today();
     final classes = _classes;
     return Scaffold(
+      // Maker's mark, pinned at the foot of every full screen.
+      bottomNavigationBar: const CraftedBy(),
       appBar: AppBar(title: const Text('Export to Excel')),
       body: classes == null
           ? const Center(child: CircularProgressIndicator())
@@ -216,11 +275,47 @@ class _ExportScreenState extends State<ExportScreen> {
                   ),
                 const SizedBox(height: 24),
                 Card(
+                  clipBehavior: Clip.antiAlias,
+                  child: ExpansionTile(
+                    title: const Text('Excel options'),
+                    subtitle: Text(_optionsSummary()),
+                    shape: const Border(),
+                    children: [
+                      _optionTile(
+                        'Low attendance in red',
+                        'Below ${lowAttendancePercent.round()}%: name and % in red',
+                        _opts.lowInRed,
+                        (v) => _setOption(_kLowRed, v, _with(lowInRed: v)),
+                      ),
+                      _optionTile(
+                        'Daily totals',
+                        'Present, absent and % for each day',
+                        _opts.dailyTotals,
+                        (v) => _setOption(_kTotals, v, _with(dailyTotals: v)),
+                      ),
+                      _optionTile(
+                        'Clearer grid',
+                        'Weekdays, borders, shaded absences, % format',
+                        _opts.clearerGrid,
+                        (v) => _setOption(_kGrid, v, _with(clearerGrid: v)),
+                      ),
+                      _optionTile(
+                        'Summary sheet',
+                        'When exporting several classes',
+                        _opts.summarySheet,
+                        (v) => _setOption(_kSummary, v, _with(summarySheet: v)),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Card(
                   child: ValueListenableBuilder<BackupStatus>(
                     valueListenable: AppScope.of(context).backup.status,
                     builder: (context, st, _) => CheckboxListTile(
                       value: _direct,
-                      onChanged: (v) => _setDirect(v ?? false),
+                      // Fixed while exporting, so the destination can't change midway.
+                      onChanged: _busy ? null : (v) => _setDirect(v ?? false),
                       title: const Text('Save directly to backup folder'),
                       subtitle: Text(_direct
                           ? 'Saves to "${st.folderName ?? 'backup folder'}" without asking'
@@ -269,3 +364,45 @@ int _dayCount(DateTimeRange r) =>
         .difference(DateTime.utc(r.start.year, r.start.month, r.start.day))
         .inDays +
     1;
+
+typedef _Request = ({
+  List<SchoolClass> classes,
+  DateTime from,
+  DateTime to,
+  ExcelOptions options,
+});
+
+extension on _ExportScreenState {
+  ExcelOptions _with({
+    bool? lowInRed,
+    bool? dailyTotals,
+    bool? clearerGrid,
+    bool? summarySheet,
+  }) =>
+      ExcelOptions(
+        lowInRed: lowInRed ?? _opts.lowInRed,
+        dailyTotals: dailyTotals ?? _opts.dailyTotals,
+        clearerGrid: clearerGrid ?? _opts.clearerGrid,
+        summarySheet: summarySheet ?? _opts.summarySheet,
+      );
+
+  String _optionsSummary() {
+    final on = [
+      _opts.lowInRed,
+      _opts.dailyTotals,
+      _opts.clearerGrid,
+      _opts.summarySheet,
+    ].where((v) => v).length;
+    return on == 4 ? 'All on' : (on == 0 ? 'All off' : '$on of 4 on');
+  }
+
+  Widget _optionTile(
+          String title, String subtitle, bool value, ValueChanged<bool> set) =>
+      CheckboxListTile(
+        value: value,
+        onChanged: (v) => set(v ?? false),
+        title: Text(title),
+        subtitle: Text(subtitle),
+        dense: true,
+      );
+}

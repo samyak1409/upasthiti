@@ -1,7 +1,7 @@
 /// Typed or pasted student names, one per line, in roll order.
 ///
 /// Roll numbers are assigned by the app, so names must not start with a
-/// digit: a pasted numbered list ("1. Aarav") is shown as an error for the
+/// digit: a pasted numbered list ("1. Aditi") is shown as an error for the
 /// user to fix, never silently changed.
 library;
 

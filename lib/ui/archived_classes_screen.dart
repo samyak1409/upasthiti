@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app.dart';
 import '../data/models.dart';
 import 'common.dart';
+import 'crafted_by.dart';
 
 class ArchivedClassesScreen extends StatelessWidget {
   const ArchivedClassesScreen({super.key});
@@ -11,6 +12,8 @@ class ArchivedClassesScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final repo = AppScope.of(context).repo;
     return Scaffold(
+      // Maker's mark, pinned at the foot of every full screen.
+      bottomNavigationBar: const CraftedBy(),
       appBar: AppBar(title: const Text('Archived classes')),
       body: RepoBuilder<List<SchoolClass>>(
         load: (repo) => repo.classes(archived: true),

@@ -18,44 +18,101 @@ String? cell(Sheet s, int col, int row) {
 }
 
 void main() {
-  test('register grid with totals, one sheet per class', () async {
+  Future<(List<int>, int, int)> sampleBook(ExcelOptions o) async {
     final repo = await openTestRepo();
     final c1 = await repo.addClass('11-A Maths');
     final c2 = await repo.addClass('11/A Maths'); // same sheet name once made safe
-    final a = await repo.addStudent(c1, 'Aarav', roll: 1);
+    final a = await repo.addStudent(c1, 'Aditi', roll: 1);
     final b = await repo.addStudent(c1, 'Bela', roll: 2);
-    final gone = await repo.addStudent(c1, 'Chetan', roll: 3);
+    final gone = await repo.addStudent(c1, 'Charu', roll: 3);
     await repo.setMarks('2026-12-01', {a: true, b: false, gone: true});
     await repo.setMarks('2026-12-02', {a: true, b: true});
+    await repo.setMarks('2026-12-03', {a: true, b: false});
     await repo.setStudentArchived(gone, true);
+    final bytes = buildWorkbook(
+        await repo.reports([c1, c2], '2026-12-01', '2026-12-31'),
+        DateTime(2026, 12, 1),
+        DateTime(2026, 12, 31),
+        options: o);
+    await repo.close();
+    return (bytes, c1, c2);
+  }
 
-    final from = DateTime(2026, 12, 1), to = DateTime(2026, 12, 31);
-    final bytes = buildWorkbook([
-      await repo.report(c1, '2026-12-01', '2026-12-31'),
-      await repo.report(c2, '2026-12-01', '2026-12-31'),
-    ], from, to);
+  test('default (all options on): summary, weekdays, totals, red, % format',
+      () async {
+    final (bytes, _, _) = await sampleBook(const ExcelOptions());
+    final x = Excel.decodeBytes(bytes);
+    expect(x.tables.keys.toList(), ['Summary', '11-A Maths', '11-A Maths (2)']);
 
+    final s = x.tables['11-A Maths']!;
+    expect(cell(s, 0, 0), '11-A Maths — 1 Dec 2026 to 31 Dec 2026');
+    expect(cell(s, 0, 1), 'P = Present, A = Absent · Red: below 75%');
+    expect([for (var c = 0; c < 9; c++) cell(s, c, 2)],
+        ['Roll', 'Name', '1 Dec', '2 Dec', '3 Dec', 'Present', 'Absent', 'Days', '%']);
+    expect([cell(s, 2, 3), cell(s, 3, 3), cell(s, 4, 3)], ['Tue', 'Wed', 'Thu']);
+    // Aditi: P P P = 100%; Bela: A P A = 33.3% (low); Charu left: P = 100%
+    expect([for (var c = 0; c < 9; c++) cell(s, c, 4)],
+        ['1', 'Aditi', 'P', 'P', 'P', '3', '0', '3', '1']); // 100%
+    expect([for (var c = 0; c < 9; c++) cell(s, c, 5)],
+        ['2', 'Bela', 'A', 'P', 'A', '1', '2', '3', '0.333']);
+    expect([for (var c = 0; c < 9; c++) cell(s, c, 6)],
+        ['3', 'Charu (left)', 'P', null, null, '1', '0', '1', '1']);
+    // % shown as a percentage, low attendance in red.
+    CellStyle? style(int col, int row) => s
+        .cell(CellIndex.indexByColumnRow(columnIndex: col, rowIndex: row))
+        .cellStyle;
+    expect(style(8, 4)!.numberFormat.formatCode, '0.0%');
+    expect(style(1, 5)!.fontColor.colorHex, 'FFC62828'); // Bela's name
+    expect(style(8, 5)!.fontColor.colorHex, 'FFC62828'); // Bela's %
+    expect(style(1, 4)!.fontColor.colorHex, isNot('FFC62828')); // Aditi
+    // Daily totals.
+    expect([for (var c = 1; c < 5; c++) cell(s, c, 7)], ['Present', '2', '2', '1']);
+    expect([for (var c = 1; c < 5; c++) cell(s, c, 8)], ['Absent', '1', '0', '1']);
+    expect([for (var c = 1; c < 5; c++) cell(s, c, 9)],
+        ['% present', '0.667', '1', '0.5']);
+
+    // Summary: students, days, average %, below 75%.
+    final sum = x.tables['Summary']!;
+    expect([for (var c = 0; c < 5; c++) cell(sum, c, 2)],
+        ['Class', 'Students', 'Days taken', 'Overall %', 'Below 75%']);
+    expect([for (var c = 0; c < 5; c++) cell(sum, c, 3)],
+        ['11-A Maths', '3', '3', '0.714', '1']);
+    expect([for (var c = 0; c < 5; c++) cell(sum, c, 4)],
+        ['11/A Maths', '0', '0', null, '0']);
+
+    final empty = x.tables['11-A Maths (2)']!;
+    expect(cell(empty, 1, 5), 'No attendance was taken in this period.');
+  });
+
+  test('all options off: plain grid as before', () async {
+    final (bytes, _, _) = await sampleBook(const ExcelOptions(
+        lowInRed: false,
+        dailyTotals: false,
+        clearerGrid: false,
+        summarySheet: false));
     final x = Excel.decodeBytes(bytes);
     expect(x.tables.keys.toList(), ['11-A Maths', '11-A Maths (2)']);
     final s = x.tables['11-A Maths']!;
-    expect(cell(s, 0, 0), '11-A Maths — 1 Dec 2026 to 31 Dec 2026');
-    // Header
-    expect([for (var c = 0; c < 8; c++) cell(s, c, 2)],
-        ['Roll', 'Name', '1 Dec', '2 Dec', 'Present', 'Absent', 'Days', '%']);
-    // Aarav: P P
-    expect([for (var c = 0; c < 8; c++) cell(s, c, 3)],
-        ['1', 'Aarav', 'P', 'P', '2', '0', '2', '100']);
-    // Bela: A P
-    expect([for (var c = 0; c < 8; c++) cell(s, c, 4)],
-        ['2', 'Bela', 'A', 'P', '1', '1', '2', '50']);
-    // Chetan left after day 1: P, blank
-    expect([for (var c = 0; c < 8; c++) cell(s, c, 5)],
-        ['3', 'Chetan (left)', 'P', null, '1', '0', '1', '100']);
-    // Footer: present per day
-    expect([cell(s, 1, 6), cell(s, 2, 6), cell(s, 3, 6)], ['Present', '2', '2']);
+    expect(cell(s, 0, 1), isNull); // no legend
+    expect([for (var c = 0; c < 9; c++) cell(s, c, 3)],
+        ['1', 'Aditi', 'P', 'P', 'P', '3', '0', '3', '100']);
+    expect([for (var c = 0; c < 9; c++) cell(s, c, 4)],
+        ['2', 'Bela', 'A', 'P', 'A', '1', '2', '3', '33.3']);
+    final nameStyle = s
+        .cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: 4))
+        .cellStyle;
+    expect(nameStyle?.fontColor.colorHex, isNot('FFC62828')); // not red
+    expect(cell(s, 1, 6), isNull); // no totals rows (Charu is row 5)
+  });
 
-    final empty = x.tables['11-A Maths (2)']!;
-    expect(cell(empty, 1, 4), 'No attendance was taken in this period.');
+  test('summary sheet only when several classes are exported', () async {
+    final repo = await openTestRepo();
+    final c = await repo.addClass('Only');
+    final bytes = buildWorkbook(
+        await repo.reports([c], '2026-12-01', '2026-12-31'),
+        DateTime(2026, 12, 1),
+        DateTime(2026, 12, 31));
+    expect(Excel.decodeBytes(bytes).tables.keys.toList(), ['Only']);
     await repo.close();
   });
 

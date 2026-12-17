@@ -25,16 +25,6 @@ Future<void> offerFoundBackup(
     await backup.restoreBytes(found.bytes);
   } catch (e) {
     if (!context.mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Restore failed'),
-        content: Text(errorText(e)),
-        actions: [
-          FilledButton(
-              onPressed: () => Navigator.pop(context), child: const Text('OK')),
-        ],
-      ),
-    );
+    await showError(context, errorText(e), title: 'Restore failed');
   }
 }

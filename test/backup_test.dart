@@ -24,23 +24,32 @@ class FakeFolder implements BackupFolder {
   @override
   Future<String?> folderName(String uri) async => accessible ? 'Drive' : null;
   @override
-  Future<bool> saveAs(String name, String mimeType, Uint8List bytes,
+  Future<String?> saveAs(String name, String mimeType, Uint8List bytes,
       {String? initialFolderUri}) async {
     lastInitialUri = initialFolderUri;
-    if (cancelSaveAs) return false;
+    if (cancelSaveAs) return null;
     savedAs[name] = bytes;
-    return true;
+    return 'content://saved/$name';
   }
 
+  final List<String> opened = [];
   @override
-  Future<void> write(String uri, String name, Uint8List bytes) async {
+  Future<void> open(String fileUri, String mimeType) async => opened.add(fileUri);
+
+  @override
+  Future<String?> write(String uri, String name, Uint8List bytes) async {
     if (failWrites) throw Exception('disk full');
     writes++;
     files[name] = bytes;
+    return 'content://file/$name';
   }
 
+  bool failList = false;
   @override
-  Future<List<String>> list(String uri) async => files.keys.toList();
+  Future<List<String>> list(String uri) async {
+    if (failList) throw Exception('cannot list');
+    return files.keys.toList();
+  }
   @override
   Future<void> delete(String uri, String name) async => files.remove(name);
   @override
@@ -401,12 +410,27 @@ void main() {
         {'id': 1, 'name': '  11-A   Maths ', 'archived': 0}
       ],
       'students': [
-        {'id': 1, 'class_id': 1, 'name': ' Aarav   Sharma ', 'roll': 1, 'archived': 0}
+        {'id': 1, 'class_id': 1, 'name': ' Aditi   Sharma ', 'roll': 1, 'archived': 0}
       ],
       'attendance': [],
     }));
     expect((await repo.classes()).single.name, '11-A Maths');
-    expect((await repo.students(1)).single.name, 'Aarav Sharma');
+    expect((await repo.students(1)).single.name, 'Aditi Sharma');
+  });
+
+  test('hasBackupFiles: by name only, and true when in doubt', () async {
+    expect(await svc.hasBackupFiles('u'), isFalse);
+    folder.files['other.pdf'] = Uint8List(0);
+    expect(await svc.hasBackupFiles('u'), isFalse);
+    folder.files['upasthiti-backup-2026-12-01.json'] =
+        Uint8List.fromList(utf8.encode('damaged'));
+    expect(await svc.hasBackupFiles('u'), isTrue);
+    folder.files.clear();
+    folder.files['upasthiti-backup-2026-12-01.json.123.old'] = Uint8List(0);
+    expect(await svc.hasBackupFiles('u'), isTrue);
+    folder.failList = true;
+    folder.files.clear();
+    expect(await svc.hasBackupFiles('u'), isTrue);
   });
 
   test('cancelled pickers change nothing', () async {

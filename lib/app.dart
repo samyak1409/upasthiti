@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'data/repository.dart';
@@ -5,6 +7,10 @@ import 'services/backup.dart';
 import 'ui/home_screen.dart';
 import 'ui/setup_screen.dart';
 import 'ui/theme.dart';
+
+/// How much larger than Android's default size all text in the app is.
+const double appTextScale = 1.25;
+
 
 /// Gives every screen access to the repository and backup service.
 class AppScope extends InheritedWidget {
@@ -71,17 +77,27 @@ class _UpasthitiAppState extends State<UpasthitiApp> {
         scaffoldMessengerKey: _messenger,
         navigatorObservers: [_clearMessages],
         home: const HomeScreen(),
-        // Without a working backup folder the app cannot be used.
-        builder: (context, child) => ValueListenableBuilder<BackupStatus>(
-          valueListenable: widget.backup.status,
-          builder: (context, s, _) => s.needsFolder
-              // Own Navigator: the setup screen shows dialogs (restore).
-              ? Navigator(
-                  onGenerateRoute: (_) => MaterialPageRoute<void>(
-                      builder: (_) => SetupScreen(backup: widget.backup)),
-                )
-              : child!,
-        ),
+        builder: (context, child) {
+          // All text a bit larger than Android's default, on top of the
+          // phone's own font-size setting (which is still respected).
+          final mq = MediaQuery.of(context);
+          return MediaQuery(
+            data: mq.copyWith(
+              textScaler: _ExtraScale(mq.textScaler, appTextScale),
+            ),
+            // Without a working backup folder the app cannot be used.
+            child: ValueListenableBuilder<BackupStatus>(
+              valueListenable: widget.backup.status,
+              builder: (context, s, _) => s.needsFolder
+                  // Own Navigator: the setup screen shows dialogs (restore).
+                  ? Navigator(
+                      onGenerateRoute: (_) => MaterialPageRoute<void>(
+                          builder: (_) => SetupScreen(backup: widget.backup)),
+                    )
+                  : child!,
+            ),
+          );
+        },
       ),
     );
   }
@@ -105,4 +121,33 @@ class _ClearMessagesOnNavigation extends NavigatorObserver {
   void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
     if (route is PageRoute) _clear();
   }
+}
+
+/// The phone's own text scaling (including Android's non-linear scaling of
+/// large fonts), then [factor] on top.
+class _ExtraScale extends TextScaler {
+  const _ExtraScale(this.base, this.factor);
+  final TextScaler base;
+  final double factor;
+
+  /// Never larger than Android's own largest setting (2x): at extreme phone
+  /// font sizes the extra boost shrinks rather than overflowing screens.
+  /// Never smaller than the phone's own size either.
+  static const double maxTotal = 2.0;
+
+  @override
+  double scale(double fontSize) {
+    final phone = base.scale(fontSize);
+    return math.max(phone, math.min(phone * factor, fontSize * maxTotal));
+  }
+
+  @override
+  double get textScaleFactor => scale(14) / 14; // same cap as scale()
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ExtraScale && other.base == base && other.factor == factor;
+
+  @override
+  int get hashCode => Object.hash(base, factor);
 }

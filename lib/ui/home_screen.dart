@@ -12,6 +12,7 @@ import 'common.dart';
 import 'export_screen.dart';
 import 'students_screen.dart';
 import 'theme.dart';
+import 'crafted_by.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -59,6 +60,8 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final backup = AppScope.of(context).backup;
     return Scaffold(
+      // Maker's mark, pinned at the foot of every full screen.
+      bottomNavigationBar: const CraftedBy(),
       appBar: AppBar(
         title: const Text('Upasthiti'),
         actions: [

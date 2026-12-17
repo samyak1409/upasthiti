@@ -2,134 +2,321 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:excel/excel.dart';
+import 'package:intl/intl.dart';
 
 import '../data/dates.dart';
 import '../data/repository.dart';
 
-/// Builds a register-style .xlsx: one sheet per class.
+/// Attendance below this percentage counts as low (the usual school rule).
+const double lowAttendancePercent = 75;
+
+/// Optional parts of the Excel file. All on by default.
+class ExcelOptions {
+  const ExcelOptions({
+    this.lowInRed = true,
+    this.dailyTotals = true,
+    this.clearerGrid = true,
+    this.summarySheet = true,
+  });
+
+  /// Students below [lowAttendancePercent] get their name and % in red.
+  final bool lowInRed;
+
+  /// Rows at the bottom with Present / Absent / % present for each day.
+  final bool dailyTotals;
+
+  /// Weekday under each date, borders, shaded absences, % as "85.7%", a
+  /// title across the sheet and a short legend.
+  final bool clearerGrid;
+
+  /// With several classes, a first sheet summarising each class.
+  final bool summarySheet;
+}
+
+/// Builds a register-style .xlsx: one sheet per class (plus, optionally, a
+/// summary sheet first when several classes are exported).
 ///
-///   Row 1  : "11-A Maths — 1 Dec 2026 to 16 Dec 2026"
-///   Row 3  : Roll | Name | 01 Dec | 02 Dec | ... | Present | Absent | Days | %
+///   Title  : "11-A Maths — 1 Dec 2026 to 16 Dec 2026"
+///   Legend : "P = Present, A = Absent · Red: below 75%"   (clearer grid)
+///   Header : Roll | Name | 1 Dec | 2 Dec | ... | Present | Absent | Days | %
+///   Weekday:             | Tue   | Wed   | ...                (clearer grid)
 ///   Rows   : one per student, cells "P" / "A" / blank (not marked)
-///   Last   : "Present" count per day
+///   Totals : Present / Absent / % present per day             (daily totals)
 ///
 /// Only days on which attendance was actually taken become columns, so
 /// Sundays and holidays don't appear as empty columns.
-List<int> buildWorkbook(List<ClassReport> reports, DateTime from, DateTime to) {
+List<int> buildWorkbook(List<ClassReport> reports, DateTime from, DateTime to,
+    {ExcelOptions options = const ExcelOptions()}) {
   if (reports.isEmpty) throw ArgumentError('No classes to export.');
 
   final excel = Excel.createExcel();
   final defaultSheet = excel.getDefaultSheet()!;
-  final usedNames = <String>{};
+  final used = <String>{};
+  final withSummary = options.summarySheet && reports.length > 1;
+  final summaryName = withSummary ? _uniqueSheetName('Summary', used) : null;
   final sheetNames = [
-    for (final r in reports) _uniqueSheetName(r.className, usedNames),
+    for (final r in reports) _uniqueSheetName(r.className, used),
   ];
+  // Sheets appear in creation order: the renamed default sheet comes first.
+  final firstName = summaryName ?? sheetNames.first;
+  if (firstName != defaultSheet) excel.rename(defaultSheet, firstName);
 
-  final titleStyle = CellStyle(bold: true, fontSize: 13);
-  final headerStyle = CellStyle(
-    bold: true,
-    backgroundColorHex: ExcelColor.fromHexString('#FFD9E2F3'),
-    horizontalAlign: HorizontalAlign.Center,
-  );
-  final headerLeft = headerStyle.copyWith(horizontalAlignVal: HorizontalAlign.Left);
-  final presentStyle = CellStyle(
-    horizontalAlign: HorizontalAlign.Center,
-    fontColorHex: ExcelColor.fromHexString('#FF1E7B34'),
-  );
-  final absentStyle = CellStyle(
-    bold: true,
-    horizontalAlign: HorizontalAlign.Center,
-    fontColorHex: ExcelColor.fromHexString('#FFC62828'),
-  );
-  final centered = CellStyle(horizontalAlign: HorizontalAlign.Center);
-  final footerStyle = CellStyle(bold: true, horizontalAlign: HorizontalAlign.Center);
-
-  for (var i = 0; i < reports.length; i++) {
-    final r = reports[i];
-    final name = sheetNames[i];
-    if (i == 0 && name != defaultSheet) {
-      excel.rename(defaultSheet, name);
-    }
-    final sheet = excel[name];
-
-    void put(int col, int row, CellValue? v, [CellStyle? style]) {
-      final idx = CellIndex.indexByColumnRow(columnIndex: col, rowIndex: row);
-      sheet.updateCell(idx, v, cellStyle: style);
-    }
-
-    put(0, 0,
-        TextCellValue('${r.className} — ${mediumDay(from)} to ${mediumDay(to)}'),
-        titleStyle);
-
-    const headerRow = 2;
-    final d = r.dates.length;
-    put(0, headerRow, TextCellValue('Roll'), headerStyle);
-    put(1, headerRow, TextCellValue('Name'), headerLeft);
-    for (var j = 0; j < d; j++) {
-      final day = parseDayKey(r.dates[j]);
-      // Add the year when the period crosses a year (e.g. Apr–Mar session).
-      put(2 + j, headerRow,
-          TextCellValue(from.year == to.year ? shortDay(day) : shortDayYear(day)),
-          headerStyle);
-    }
-    final totalsCol = 2 + d;
-    put(totalsCol, headerRow, TextCellValue('Present'), headerStyle);
-    put(totalsCol + 1, headerRow, TextCellValue('Absent'), headerStyle);
-    put(totalsCol + 2, headerRow, TextCellValue('Days'), headerStyle);
-    put(totalsCol + 3, headerRow, TextCellValue('%'), headerStyle);
-
-    final presentPerDay = List<int>.filled(d, 0);
-    var row = headerRow + 1;
-    for (final s in r.students) {
-      final m = r.marks[s.id] ?? const {};
-      put(0, row, s.roll == null ? null : IntCellValue(s.roll!), centered);
-      put(1, row, TextCellValue(s.archived ? '${s.name} (left)' : s.name));
-      var p = 0, a = 0;
-      for (var j = 0; j < d; j++) {
-        final mark = m[r.dates[j]];
-        if (mark == true) {
-          p++;
-          presentPerDay[j]++;
-          put(2 + j, row, TextCellValue('P'), presentStyle);
-        } else if (mark == false) {
-          a++;
-          put(2 + j, row, TextCellValue('A'), absentStyle);
-        }
-      }
-      put(totalsCol, row, IntCellValue(p), centered);
-      put(totalsCol + 1, row, IntCellValue(a), centered);
-      put(totalsCol + 2, row, IntCellValue(p + a), centered);
-      put(totalsCol + 3, row,
-          p + a == 0 ? null : DoubleCellValue(_round1(100 * p / (p + a))),
-          centered);
-      row++;
-    }
-
-    if (d > 0) {
-      put(1, row, TextCellValue('Present'), footerStyle.copyWith(
-          horizontalAlignVal: HorizontalAlign.Left));
-      for (var j = 0; j < d; j++) {
-        put(2 + j, row, IntCellValue(presentPerDay[j]), footerStyle);
-      }
-    } else {
-      put(1, row + 1,
-          TextCellValue('No attendance was taken in this period.'));
-    }
-
-    sheet.setColumnWidth(0, 7);
-    sheet.setColumnWidth(1, 28);
-    for (var j = 0; j < d; j++) {
-      sheet.setColumnWidth(2 + j, 8);
-    }
-    for (var k = 0; k < 4; k++) {
-      sheet.setColumnWidth(totalsCol + k, 9);
-    }
+  final st = _Styles(options.clearerGrid);
+  final totals = [
+    for (var i = 0; i < reports.length; i++)
+      _writeClassSheet(excel[sheetNames[i]], reports[i], from, to, options, st),
+  ];
+  if (summaryName != null) {
+    _writeSummary(excel[summaryName], reports, totals, from, to, options, st);
   }
 
-  excel.setDefaultSheet(sheetNames.first);
+  excel.setDefaultSheet(firstName);
   final bytes = excel.encode();
   if (bytes == null) throw StateError('Could not create the Excel file.');
   return bytes;
+}
+
+/// Totals of one class, for the summary sheet.
+class _ClassTotals {
+  _ClassTotals(this.students, this.days, this.present, this.absent, this.low);
+  final int students, days, present, absent, low;
+}
+
+bool _isLow(int p, int a) =>
+    p + a > 0 && 100 * p / (p + a) < lowAttendancePercent;
+
+class _Styles {
+  _Styles(this.grid);
+
+  /// Clearer-grid look (borders, shading, % format).
+  final bool grid;
+
+  static final _red = ExcelColor.fromHexString('#FFC62828');
+  static final _green = ExcelColor.fromHexString('#FF1E7B34');
+  static final _lightRed = ExcelColor.fromHexString('#FFFDE4E3');
+  static final _headerFill = ExcelColor.fromHexString('#FFD9E2F3');
+  static final _footerFill = ExcelColor.fromHexString('#FFF2F2F2');
+  static final _grey = ExcelColor.fromHexString('#FF6B6B6B');
+  static final _line = ExcelColor.fromHexString('#FFBFBFBF');
+
+  CellStyle _s({
+    bool bold = false,
+    bool italic = false,
+    int? fontSize,
+    ExcelColor? font,
+    ExcelColor? fill,
+    HorizontalAlign align = HorizontalAlign.Center,
+    bool percent = false,
+  }) {
+    final b = grid
+        ? Border(borderStyle: BorderStyle.Thin, borderColorHex: _line)
+        : null;
+    return CellStyle(
+      bold: bold,
+      italic: italic,
+      fontSize: fontSize,
+      fontColorHex: font ?? ExcelColor.black,
+      backgroundColorHex: fill ?? ExcelColor.none,
+      horizontalAlign: align,
+      leftBorder: b,
+      rightBorder: b,
+      topBorder: b,
+      bottomBorder: b,
+      numberFormat: percent && grid
+          ? NumFormat.custom(formatCode: '0.0%')
+          : NumFormat.standard_0,
+    );
+  }
+
+  late final title = CellStyle(bold: true, fontSize: 13);
+  late final legend = CellStyle(italic: true, fontColorHex: _grey);
+  late final header = _s(bold: true, fill: _headerFill);
+  late final headerLeft =
+      _s(bold: true, fill: _headerFill, align: HorizontalAlign.Left);
+  late final weekday =
+      _s(italic: true, fontSize: 9, font: _grey, fill: _headerFill);
+  late final name = _s(align: HorizontalAlign.Left);
+  late final nameLow =
+      _s(bold: true, font: _red, fill: _lightRed, align: HorizontalAlign.Left);
+  late final center = _s();
+  late final present = _s(font: _green);
+  late final absent = _s(bold: true, font: _red, fill: grid ? _lightRed : null);
+  late final pct = _s(percent: true);
+  late final pctLow = _s(percent: true, bold: true, font: _red, fill: _lightRed);
+  late final footer = _s(bold: true, fill: _footerFill);
+  late final footerLeft =
+      _s(bold: true, fill: _footerFill, align: HorizontalAlign.Left);
+  late final footerPct = _s(bold: true, fill: _footerFill, percent: true);
+
+  /// A percentage cell value: a fraction shown as "85.7%" in the clearer
+  /// grid, otherwise a plain number like 85.7.
+  CellValue percentValue(int p, int total) => grid
+      ? DoubleCellValue((p / total * 1000).roundToDouble() / 1000)
+      : DoubleCellValue(_round1(100 * p / total));
+}
+
+_ClassTotals _writeClassSheet(Sheet sheet, ClassReport r, DateTime from,
+    DateTime to, ExcelOptions o, _Styles st) {
+  void put(int col, int row, CellValue? v, [CellStyle? style]) => sheet
+      .updateCell(CellIndex.indexByColumnRow(columnIndex: col, rowIndex: row),
+          v, cellStyle: style);
+
+  final d = r.dates.length;
+  final totalsCol = 2 + d;
+  final lastCol = totalsCol + 3;
+
+  put(0, 0, TextCellValue('${r.className} — ${mediumDay(from)} to ${mediumDay(to)}'),
+      st.title);
+  if (o.clearerGrid) {
+    sheet.merge(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 0),
+        CellIndex.indexByColumnRow(columnIndex: lastCol, rowIndex: 0));
+    put(0, 1, TextCellValue(
+        'P = Present, A = Absent${o.lowInRed ? ' · Red: below ${lowAttendancePercent.round()}%' : ''}'),
+        st.legend);
+  }
+
+  const headerRow = 2;
+  put(0, headerRow, TextCellValue('Roll'), st.header);
+  put(1, headerRow, TextCellValue('Name'), st.headerLeft);
+  for (var j = 0; j < d; j++) {
+    final day = parseDayKey(r.dates[j]);
+    // Add the year when the period crosses a year (e.g. Apr–Mar session).
+    put(2 + j, headerRow,
+        TextCellValue(from.year == to.year ? shortDay(day) : shortDayYear(day)),
+        st.header);
+  }
+  put(totalsCol, headerRow, TextCellValue('Present'), st.header);
+  put(totalsCol + 1, headerRow, TextCellValue('Absent'), st.header);
+  put(totalsCol + 2, headerRow, TextCellValue('Days'), st.header);
+  put(totalsCol + 3, headerRow, TextCellValue('%'), st.header);
+
+  var row = headerRow + 1;
+  if (o.clearerGrid) {
+    put(0, row, null, st.weekday);
+    put(1, row, null, st.weekday);
+    for (var j = 0; j < d; j++) {
+      put(2 + j, row, TextCellValue(DateFormat('EEE').format(parseDayKey(r.dates[j]))),
+          st.weekday);
+    }
+    for (var k = 0; k < 4; k++) {
+      put(totalsCol + k, row, null, st.weekday);
+    }
+    row++;
+  }
+
+  final presentPerDay = List<int>.filled(d, 0);
+  final absentPerDay = List<int>.filled(d, 0);
+  var sumP = 0, sumA = 0, low = 0;
+  for (final s in r.students) {
+    final m = r.marks[s.id] ?? const {};
+    var p = 0, a = 0;
+    for (var j = 0; j < d; j++) {
+      final mark = m[r.dates[j]];
+      if (mark == true) {
+        p++;
+        presentPerDay[j]++;
+        put(2 + j, row, TextCellValue('P'), st.present);
+      } else if (mark == false) {
+        a++;
+        absentPerDay[j]++;
+        put(2 + j, row, TextCellValue('A'), st.absent);
+      } else {
+        put(2 + j, row, null, st.center); // keeps the grid's borders
+      }
+    }
+    final isLow = o.lowInRed && _isLow(p, a);
+    if (_isLow(p, a)) low++;
+    sumP += p;
+    sumA += a;
+    put(0, row, s.roll == null ? null : IntCellValue(s.roll!), st.center);
+    put(1, row, TextCellValue(s.archived ? '${s.name} (left)' : s.name),
+        isLow ? st.nameLow : st.name);
+    put(totalsCol, row, IntCellValue(p), st.center);
+    put(totalsCol + 1, row, IntCellValue(a), st.center);
+    put(totalsCol + 2, row, IntCellValue(p + a), st.center);
+    put(totalsCol + 3, row, p + a == 0 ? null : st.percentValue(p, p + a),
+        isLow ? st.pctLow : st.pct);
+    row++;
+  }
+
+  if (d == 0) {
+    put(1, row + 1, TextCellValue('No attendance was taken in this period.'));
+  } else if (o.dailyTotals) {
+    void totalsRow(String label, CellValue? Function(int j) value,
+        [CellStyle? style]) {
+      put(0, row, null, st.footer);
+      put(1, row, TextCellValue(label), st.footerLeft);
+      for (var j = 0; j < d; j++) {
+        put(2 + j, row, value(j), style ?? st.footer);
+      }
+      for (var k = 0; k < 4; k++) {
+        put(totalsCol + k, row, null, st.footer);
+      }
+      row++;
+    }
+
+    totalsRow('Present', (j) => IntCellValue(presentPerDay[j]));
+    totalsRow('Absent', (j) => IntCellValue(absentPerDay[j]));
+    totalsRow(
+        '% present',
+        (j) {
+          final n = presentPerDay[j] + absentPerDay[j];
+          return n == 0 ? null : st.percentValue(presentPerDay[j], n);
+        },
+        st.footerPct);
+  }
+
+  sheet.setColumnWidth(0, 7);
+  sheet.setColumnWidth(1, 28);
+  for (var j = 0; j < d; j++) {
+    sheet.setColumnWidth(2 + j, 8);
+  }
+  for (var k = 0; k < 4; k++) {
+    sheet.setColumnWidth(totalsCol + k, 9);
+  }
+  return _ClassTotals(r.students.length, d, sumP, sumA, low);
+}
+
+void _writeSummary(Sheet sheet, List<ClassReport> reports,
+    List<_ClassTotals> totals, DateTime from, DateTime to, ExcelOptions o,
+    _Styles st) {
+  void put(int col, int row, CellValue? v, [CellStyle? style]) => sheet
+      .updateCell(CellIndex.indexByColumnRow(columnIndex: col, rowIndex: row),
+          v, cellStyle: style);
+
+  put(0, 0, TextCellValue('Summary — ${mediumDay(from)} to ${mediumDay(to)}'),
+      st.title);
+  if (o.clearerGrid) {
+    sheet.merge(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 0),
+        CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: 0));
+  }
+  final headers = [
+    'Class',
+    'Students',
+    'Days taken',
+    'Overall %',
+    'Below ${lowAttendancePercent.round()}%',
+  ];
+  for (var c = 0; c < headers.length; c++) {
+    put(c, 2, TextCellValue(headers[c]), c == 0 ? st.headerLeft : st.header);
+  }
+  for (var i = 0; i < reports.length; i++) {
+    final t = totals[i];
+    final row = 3 + i;
+    final isLow = o.lowInRed && _isLow(t.present, t.absent);
+    put(0, row, TextCellValue(reports[i].className),
+        isLow ? st.nameLow : st.name);
+    put(1, row, IntCellValue(t.students), st.center);
+    put(2, row, IntCellValue(t.days), st.center);
+    final marked = t.present + t.absent;
+    put(3, row, marked == 0 ? null : st.percentValue(t.present, marked),
+        isLow ? st.pctLow : st.pct);
+    put(4, row, IntCellValue(t.low), st.center);
+  }
+  sheet.setColumnWidth(0, 28);
+  for (var c = 1; c < headers.length; c++) {
+    sheet.setColumnWidth(c, 12);
+  }
 }
 
 double _round1(double v) => (v * 10).roundToDouble() / 10;

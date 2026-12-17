@@ -11,6 +11,7 @@ import '../services/backup.dart';
 import 'common.dart';
 import 'restore_prompt.dart';
 import 'theme.dart';
+import 'crafted_by.dart';
 
 class BackupScreen extends StatelessWidget {
   const BackupScreen({super.key});
@@ -20,6 +21,8 @@ class BackupScreen extends StatelessWidget {
     final backup = AppScope.of(context).backup;
     final t = Theme.of(context);
     return Scaffold(
+      // Maker's mark, pinned at the foot of every full screen.
+      bottomNavigationBar: const CraftedBy(),
       appBar: AppBar(title: const Text('Backup')),
       body: ValueListenableBuilder<BackupStatus>(
         valueListenable: backup.status,
@@ -107,12 +110,15 @@ class BackupScreen extends StatelessWidget {
                           return;
                         }
                         final done = await backup.backupNow();
-                        if (context.mounted) {
-                          showMessage(
+                        if (!context.mounted) return;
+                        if (done) {
+                          showMessage(context, 'Backed up');
+                        } else {
+                          await showError(
                               context,
-                              done
-                                  ? 'Backed up'
-                                  : 'Backup failed. ${backup.status.value.lastError ?? ''}');
+                              (backup.status.value.lastError ?? 'Please try again.')
+                                  .replaceFirst('Last backup failed: ', ''),
+                              title: 'Backup failed');
                         }
                       },
                     ),
@@ -178,7 +184,9 @@ class BackupScreen extends StatelessWidget {
         subject: 'Upasthiti backup ${mediumDay(today())}',
       ));
     } catch (e) {
-      if (context.mounted) showMessage(context, 'Could not share backup. ${errorText(e)}');
+      if (context.mounted) {
+        await showError(context, errorText(e), title: 'Could not share backup');
+      }
     }
   }
 
@@ -198,8 +206,7 @@ class BackupScreen extends StatelessWidget {
       }
     } catch (e) {
       if (context.mounted) {
-        showMessage(context,
-            'Restore failed. ${errorText(e)}');
+        await showError(context, errorText(e), title: 'Restore failed');
       }
     }
   }

@@ -68,7 +68,7 @@ class _RepoBuilderState<T> extends State<RepoBuilder<T>> {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text('Something went wrong:\n$_error',
+          child: Text("Couldn't load this. Please go back and try again.",
               textAlign: TextAlign.center),
         ),
       );
@@ -209,27 +209,54 @@ Future<bool> confirm(
   return ok ?? false;
 }
 
-void showMessage(BuildContext context, String text, {SnackBarAction? action}) {
+/// A short success or info message at the bottom that closes by itself.
+/// Anything that failed uses [showError] (a dialog) instead.
+void showMessage(BuildContext context, String text) {
   final m = ScaffoldMessenger.of(context);
   m.hideCurrentSnackBar();
   m.showSnackBar(SnackBar(
     content: Text(text),
-    action: action,
-    // Flutter keeps snack bars with an action open until dismissed unless
-    // told otherwise; ours always close by themselves.
     persist: false,
-    duration: Duration(seconds: action == null ? 3 : 5),
+    duration: const Duration(seconds: 3),
   ));
 }
 
-/// Runs [work], showing any error as a message instead of crashing.
+/// Shows that something failed, as a dialog with OK, so it can't vanish
+/// before it is read (snack bars are only for successes and info).
+/// While one error dialog is open, further ones are ignored, so repeated
+/// failures (e.g. several taps while storage is failing) never stack up.
+Future<void> showError(BuildContext context, String message,
+    {String? title}) async {
+  if (_errorShowing) return;
+  _errorShowing = true;
+  try {
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: title == null ? null : Text(title),
+        content: Text(message),
+        actions: [
+          FilledButton(
+              onPressed: () => Navigator.pop(context), child: const Text('OK')),
+        ],
+      ),
+    );
+  } finally {
+    _errorShowing = false;
+  }
+}
+
+bool _errorShowing = false;
+
+/// Runs [work], showing any error in a dialog instead of crashing.
 Future<void> guard(BuildContext context, Future<void> Function() work) async {
   try {
     await work();
   } catch (e) {
     if (!context.mounted) return;
     // Rule messages (e.g. roll numbers) are complete sentences on their own.
-    showMessage(context,
+    await showError(
+        context,
         e is FormatException ? e.message : 'Could not save. ${errorText(e)}');
   }
 }

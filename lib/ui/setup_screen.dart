@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../services/backup.dart';
 import 'common.dart';
 import 'restore_prompt.dart';
+import 'crafted_by.dart';
 
 /// Shown instead of the app until a working backup folder is chosen:
 /// on first launch, and again whenever the chosen folder stops working
@@ -47,6 +48,8 @@ class _SetupScreenState extends State<SetupScreen> {
     final t = Theme.of(context);
     final lost = widget.backup.status.value.hasFolder;
     return Scaffold(
+      // Maker's mark, pinned at the foot of every full screen.
+      bottomNavigationBar: const CraftedBy(),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(28, 48, 28, 28),

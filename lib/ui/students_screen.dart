@@ -6,6 +6,7 @@ import '../data/models.dart';
 import '../data/roll_rules.dart';
 import '../data/student_list_parser.dart';
 import 'common.dart';
+import 'crafted_by.dart';
 
 /// Add, edit, archive (remove) and restore students of one class.
 class StudentsScreen extends StatelessWidget {
@@ -42,6 +43,8 @@ class StudentsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final repo = AppScope.of(context).repo;
     return Scaffold(
+      // Maker's mark, pinned at the foot of every full screen.
+      bottomNavigationBar: const CraftedBy(),
       appBar: AppBar(
         title: RepoBuilder<SchoolClass?>(
           load: (repo) => repo.classById(classId),
@@ -347,7 +350,7 @@ class _AddStudentsDialogState extends State<_AddStudentsDialog> {
               maxLines: 12,
               textCapitalization: TextCapitalization.words,
               decoration: InputDecoration(
-                hintText: 'One name per line, e.g.\nAarav Sharma\nDiya Patel',
+                hintText: 'One name per line, e.g.\nAditi Sharma\nDiya Patel',
                 helperText: helper,
                 helperMaxLines: 2,
                 errorText: error,
