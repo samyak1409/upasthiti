@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app.dart';
 import '../data/models.dart';
+import '../data/repository.dart';
 import 'common.dart';
 import 'crafted_by.dart';
 
@@ -35,8 +36,7 @@ class ArchivedClassesScreen extends StatelessWidget {
                   trailing: PopupMenuButton<String>(
                     onSelected: (v) async {
                       if (v == 'restore') {
-                        await guard(
-                            context, () => repo.setClassArchived(c.id, false));
+                        await _restore(context, repo, c);
                       } else if (v == 'delete') {
                         final ok = await confirm(context,
                             title: 'Delete ${c.name} forever?',
@@ -63,4 +63,27 @@ class ArchivedClassesScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Restores [c]. If a current class has its name, asks for a new name first
+/// (Restore stays disabled while the name is still taken).
+Future<void> _restore(
+    BuildContext context, Repository repo, SchoolClass c) async {
+  final inUse = await repo.classNamesInUse(exceptId: c.id);
+  if (!context.mounted) return;
+  if (!inUse.contains(c.name.toLowerCase())) {
+    await guard(context, () => repo.setClassArchived(c.id, false));
+    return;
+  }
+  final name = await askText(context,
+      title: 'Restore ${c.name}',
+      label: 'Class name',
+      initial: c.name,
+      action: 'Restore',
+      message: 'A current class is already named "${c.name}", so choose '
+          'another name.',
+      validate: (t) => Repository.classNameProblem(t, inUse));
+  if (name == null || !context.mounted) return;
+  await guard(
+      context, () => repo.setClassArchived(c.id, false, newName: name));
 }

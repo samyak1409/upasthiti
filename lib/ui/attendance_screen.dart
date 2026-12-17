@@ -315,6 +315,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               ],
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Text('Tap a student: present / absent · Hold: clear',
+                style: t.textTheme.bodySmall
+                    ?.copyWith(color: t.colorScheme.onSurfaceVariant)),
+          ),
           const Divider(height: 1),
           Expanded(child: _list(t)),
         ],
@@ -327,7 +333,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     if (_students.isEmpty) {
       return EmptyState(
         icon: Icons.people_outline,
-        title: 'No students',
+        title: 'No students yet',
         message: 'Add students to this class to take attendance.',
         action: FilledButton.icon(
           onPressed: _openStudents,
@@ -350,7 +356,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
           leading: SizedBox(
             width: 36,
             child: Text(
-              s.roll?.toString() ?? '–',
+              '${s.roll}',
               textAlign: TextAlign.center,
               style: t.textTheme.titleSmall
                   ?.copyWith(color: t.colorScheme.onSurfaceVariant),

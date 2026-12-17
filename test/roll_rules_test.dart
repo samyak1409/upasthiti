@@ -77,7 +77,7 @@ void main() {
       expect((await repo.students(c)).first.roll, 1);
     });
 
-    test('removed student frees the roll; restoring it then is blocked',
+    test('removed student frees the roll; restoring it then needs a new one',
         () async {
       final a = await repo.addStudent(c, 'A', roll: 1);
       await repo.setStudentArchived(a, true);
@@ -85,10 +85,19 @@ void main() {
       await expectLater(
           repo.setStudentArchived(a, false),
           throwsA(isA<RollNumberException>().having((e) => e.message,
-              'message', "Roll 1 is now B's. Change B's roll first.")));
-      await repo.updateStudent(b, name: 'B', roll: 2);
-      await repo.setStudentArchived(a, false); // now fine
-      expect(await repo.students(c), hasLength(2));
+              'message', "Roll 1 is taken by B.")));
+      await expectLater(repo.setStudentArchived(a, false, newRoll: 1),
+          throwsA(isA<RollNumberException>()));
+      await repo.setStudentArchived(a, false, newRoll: 2); // new roll is fine
+      expect((await repo.students(c)).map((s) => (s.id, s.roll)),
+          [(b, 1), (a, 2)]);
+    });
+
+    test('nextFreeRoll follows the highest, else fills a gap', () {
+      expect(nextFreeRoll({}), 1);
+      expect(nextFreeRoll({1: 'A', 5: 'B'}), 6);
+      expect(nextFreeRoll({1: 'A', 999: 'B'}), 2);
+      expect(nextFreeRoll({for (var r = 1; r <= 999; r++) r: 'X'}), isNull);
     });
 
     test('rollsInUse lists current students only, minus exceptId', () async {

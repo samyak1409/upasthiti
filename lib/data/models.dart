@@ -28,8 +28,8 @@ class Student {
   final int classId;
   final String name;
 
-  /// Optional roll number. Students are listed by roll, then by name.
-  final int? roll;
+  /// Roll number (1–999, required). Students are listed by roll.
+  final int roll;
   final bool archived;
 }
 

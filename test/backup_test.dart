@@ -1,9 +1,7 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:upasthiti/data/dates.dart';
 import 'package:upasthiti/data/repository.dart';
 import 'package:upasthiti/services/backup.dart';
 
@@ -61,55 +59,101 @@ class FakeFolder implements BackupFolder {
 void main() {
   late Repository repo;
   late FakeFolder folder;
-  late Directory tmp;
   late BackupService svc;
 
   setUp(() async {
     repo = await openTestRepo();
     folder = FakeFolder();
-    tmp = await Directory.systemTemp.createTemp('upasthiti_test');
-    svc = BackupService(
-        repo: repo,
-        folder: folder,
-        localDir: tmp,
-        debounce: const Duration(milliseconds: 10));
+    svc = BackupService(repo: repo, folder: folder);
     await svc.init();
   });
 
   tearDown(() async {
-    await svc.flush(); // let any pending automatic backup finish first
+    await svc.flush();
     svc.dispose();
     await repo.close();
-    await tmp.delete(recursive: true);
   });
 
-  test('changes trigger a debounced automatic backup to folder and local copy',
+  Future<Uint8List> backupOf(String cls,
+      {List<String> students = const [], String? markDay, DateTime? at}) async {
+    final r = await openTestRepo();
+    final c = await r.addClass(cls);
+    if (students.isNotEmpty) await r.addStudents(c, students);
+    if (markDay != null) {
+      await r.setMark((await r.students(c)).first.id, markDay, true);
+    }
+    final b = await encodeBackup(r, now: at);
+    await r.close();
+    return b;
+  }
+
+  test('changes are backed up only when the app leaves (flush), to one file',
       () async {
     await svc.chooseFolder();
     final c = await repo.addClass('X');
     final a = await repo.addStudent(c, 'A');
     await repo.setMark(a, '2026-12-16', true);
-    // Poll: the debounced backup runs a moment later (slower under load).
-    for (var i = 0; i < 100 && svc.status.value.lastBackupAt == null; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-    await svc.flush();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(folder.files, isEmpty); // nothing written while in use
+    expect(svc.hasPendingChanges, isTrue);
 
-    final bytes = folder.files[backupFileName(today())]!;
-    final data = decodeBackup(bytes);
+    await svc.flush(); // app goes to the background
+    expect(folder.files.keys, [backupFileName]);
+    final data = decodeBackup(folder.files[backupFileName]!);
     expect((data['attendance'] as List).single['present'], 1);
-    expect(File('${tmp.path}/latest.json').existsSync(), isTrue);
     expect(svc.status.value.lastBackupAt, isNotNull);
-    expect(svc.status.value.lastError, isNull);
+    expect(svc.hasPendingChanges, isFalse);
+
+    // Nothing changed: leaving again writes nothing.
+    final writes = folder.writes;
+    await svc.flush();
+    expect(folder.writes, writes);
+    // A change replaces the same single file.
+    await repo.addClass('Y');
+    await svc.flush();
+    expect(folder.files.keys, [backupFileName]);
+    expect(decodeBackup(folder.files[backupFileName]!)['classes'], hasLength(2));
   });
 
-  test('an empty app never overwrites an existing backup', () async {
-    // e.g. reinstall, then choose the old folder to restore from.
-    final real = Uint8List.fromList([1, 2, 3]);
-    folder.files[backupFileName(today())] = real;
+  test('changes not yet backed up survive the app being killed', () async {
+    await svc.chooseFolder();
+    await repo.addClass('X');
+    await Future<void>.delayed(Duration.zero); // pending flag saved
+    svc.dispose(); // killed: no flush
+    final svc2 = BackupService(repo: repo, folder: folder);
+    await svc2.init(); // next start: written right away
+    await svc2.flush();
+    expect(decodeBackup(folder.files[backupFileName]!)['classes'], hasLength(1));
+    svc2.dispose();
+  });
+
+  test('at start, the backup is rewritten only if it differs from the app',
+      () async {
+    await svc.chooseFolder();
+    await repo.addClass('X');
+    await svc.flush();
+    Future<int> writesAtStart() async {
+      final before = folder.writes;
+      final s2 = BackupService(repo: repo, folder: folder);
+      await s2.init();
+      s2.dispose();
+      return folder.writes - before;
+    }
+
+    expect(await writesAtStart(), 0); // same data: nothing written
+    await repo.addClass('Y'); // e.g. killed before it was backed up
+    expect(await writesAtStart(), 1);
+    expect(decodeBackup(folder.files[backupFileName]!)['classes'], hasLength(2));
+    folder.files.remove(backupFileName); // deleted by hand
+    expect(await writesAtStart(), 1);
+    folder.files[backupFileName] = Uint8List.fromList([1]); // damaged
+    expect(await writesAtStart(), 1);
+  });
+
+  test('an empty app never writes a backup', () async {
     await svc.chooseFolder();
     expect(await svc.backupNow(), isTrue);
-    expect(folder.files[backupFileName(today())], same(real));
+    expect(folder.files, isEmpty);
     expect(svc.status.value.lastBackupAt, isNull);
     expect(svc.status.value.running, isFalse);
   });
@@ -120,52 +164,70 @@ void main() {
     expect(await svc.hasData(), isTrue);
   });
 
-  test('without a folder, backup still writes the local copy', () async {
-    await repo.addClass('X');
-    expect(await svc.backupNow(), isTrue);
-    expect(folder.files, isEmpty);
-    expect(File('${tmp.path}/latest.json').existsSync(), isTrue);
-  });
-
-  test('failure is reported, never thrown', () async {
+  test('failure is reported, never thrown, and retried later', () async {
     await repo.addClass('X');
     await svc.chooseFolder();
     folder.failWrites = true;
+    await repo.addClass('Y');
     expect(await svc.backupNow(), isFalse);
     expect(svc.status.value.lastError, contains('disk full'));
+    expect(svc.hasPendingChanges, isTrue);
     folder.failWrites = false;
-    expect(await svc.backupNow(), isTrue);
+    await svc.flush();
     expect(svc.status.value.lastError, isNull);
+    expect(decodeBackup(folder.files[backupFileName]!)['classes'], hasLength(2));
   });
 
-  test('keeps only the newest $keepBackups daily files, ignores others', () async {
-    await repo.addClass('X');
-    await svc.chooseFolder();
-    for (var i = 1; i <= 40; i++) {
-      folder.files[backupFileName(DateTime(2025, 1, i))] = Uint8List(0);
-    }
-    folder.files['notes.txt'] = Uint8List(0);
-    await svc.backupNow();
-    final backups = folder.files.keys.where(backupNamePattern.hasMatch).toList()
-      ..sort();
-    expect(backups, hasLength(keepBackups));
-    expect(backups.last, backupFileName(today()));
-    expect(folder.files.containsKey('notes.txt'), isTrue);
+  test('summary counts and last attendance; losesDataComparedTo', () {
+    final s = BackupSummary.of({
+      'classes': [{}, {}],
+      'students': [{}],
+      'attendance': [
+        {'date': '2026-12-10'},
+        {'date': '2026-12-16'},
+        {'date': '2026-11-01'},
+      ],
+    });
+    expect((s.classes, s.students), (2, 1));
+    expect(s.lastAttendance, DateTime(2026, 12, 16));
+    BackupSummary b(int c, int st, DateTime? d) =>
+        BackupSummary(classes: c, students: st, lastAttendance: d);
+    final app = b(5, 181, DateTime(2026, 12, 16));
+    expect(b(5, 181, DateTime(2026, 12, 16)).losesDataComparedTo(app), isFalse);
+    expect(b(6, 190, DateTime(2026, 12, 17)).losesDataComparedTo(app), isFalse);
+    expect(b(5, 181, DateTime(2026, 8, 12)).losesDataComparedTo(app), isTrue);
+    expect(b(4, 181, DateTime(2026, 12, 16)).losesDataComparedTo(app), isTrue);
+    expect(b(5, 150, DateTime(2026, 12, 16)).losesDataComparedTo(app), isTrue);
+    expect(b(5, 181, null).losesDataComparedTo(app), isTrue);
   });
 
-  test('restore replaces data and keeps a safety copy', () async {
+  test('restore from a picked file: checked first, then replaces data',
+      () async {
     final c = await repo.addClass('Original');
     final a = await repo.addStudent(c, 'A');
     await repo.setMark(a, '2026-12-16', false);
     final backup = await encodeBackup(repo);
-
+    await svc.chooseFolder();
     await repo.renameClass(c, 'Changed');
+
     folder.fileToPick = backup;
-    expect(await svc.restoreFromPickedFile(), isTrue);
+    final file = await svc.pickBackupFile();
+    expect((await repo.classes()).single.name, 'Changed'); // not yet
+    expect(file!.summary.lastAttendance, DateTime(2026, 12, 16));
+    await svc.restoreBytes(file.bytes);
     expect((await repo.classes()).single.name, 'Original');
     expect(await repo.marks(c, '2026-12-16'), {a: false});
-    expect(
-        tmp.listSync().any((f) => f.path.contains('before-restore-')), isTrue);
+    // No before-restore copies; the backup file now matches the app.
+    expect(folder.files.keys, [backupFileName]);
+    expect((decodeBackup(folder.files[backupFileName]!)['classes'] as List)
+        .single['name'], 'Original');
+  });
+
+  test('pickBackupFile rejects a non-backup; cancel returns null', () async {
+    folder.fileToPick = Uint8List.fromList(utf8.encode('hello'));
+    await expectLater(svc.pickBackupFile(), throwsFormatException);
+    folder.fileToPick = null;
+    expect(await svc.pickBackupFile(), isNull);
   });
 
   test('restore rejects non-backups and newer formats without changing data',
@@ -215,101 +277,134 @@ void main() {
     expect(folder.files['a.xlsx'], [2]);
   });
 
-  test('empty app: newest usable backup is offered before anything else',
-      () async {
-    // A real backup from an earlier day, a newer damaged one, a newer empty.
-    final other = await openTestRepo();
-    final cls = await other.addClass('Old class');
-    await other.addStudents(cls, ['A', 'B']);
-    final real = await encodeBackup(other, now: DateTime(2026, 12, 1, 9, 30));
-    await other.close();
-    folder.files[backupFileName(DateTime(2026, 12, 1))] = real;
-    folder.files[backupFileName(DateTime(2026, 12, 2))] =
-        Uint8List.fromList(utf8.encode('garbage'));
-    folder.files[backupFileName(DateTime(2026, 12, 3))] = encodeBackupData(
-        {'classes': [], 'students': [], 'attendance': []});
+  group('choosing a folder that already has a backup', () {
+    late Uint8List theirs;
+    setUp(() async {
+      theirs = await backupOf('Old class',
+          students: ['A', 'B'],
+          markDay: '2026-12-01',
+          at: DateTime(2026, 12, 1, 9, 30));
+      folder.files[backupFileName] = theirs;
+    });
 
-    FoundBackup? offered;
-    await svc.chooseFolder(onBackupFound: (f) async {
-      offered = f;
-      // Nothing in the folder may have been touched yet.
-      expect(folder.files[backupFileName(DateTime(2026, 12, 1))], same(real));
+    test('empty app: asked before anything is written; restore', () async {
+      BackupSummary? appSeen;
+      FoundBackup? offered;
+      await svc.chooseFolder(onBackupFound: (f, app) async {
+        offered = f;
+        appSeen = app;
+        expect(folder.files[backupFileName], same(theirs)); // untouched
+        expect(svc.status.value.needsFolder, isTrue);
+        return FolderBackupChoice.restore;
+      });
+      expect(appSeen, isNull); // app was empty
+      expect((offered!.summary.classes, offered!.summary.students), (1, 2));
+      expect(offered!.createdAt, DateTime(2026, 12, 1, 9, 30));
+      expect((await repo.classes()).single.name, 'Old class');
+      expect(svc.status.value.needsFolder, isFalse);
+    });
+
+    test('empty app: delete and start fresh removes the backup', () async {
+      folder.files['$backupFileName.123.old'] = theirs;
+      folder.files['notes.txt'] = Uint8List(0);
+      expect(
+          await svc.chooseFolder(
+              onBackupFound: (_, _) async =>
+                  FolderBackupChoice.deleteAndStartFresh),
+          isTrue);
+      expect(folder.files.keys, ['notes.txt']);
+      expect(await svc.hasData(), isFalse);
+      expect(svc.status.value.needsFolder, isFalse);
+    });
+
+    test('the bug: adding data after choosing never loses the found backup',
+        () async {
+      // The only ways past the question are restore, delete (confirmed) or
+      // cancel; cancel leaves the folder unused, so nothing is written there.
+      expect(await svc.chooseFolder(onBackupFound: (_, _) async => null),
+          isFalse);
       expect(svc.status.value.needsFolder, isTrue);
-      await svc.restoreBytes(f.bytes);
+      await repo.addClass('New');
+      await svc.flush();
+      expect(folder.files[backupFileName], same(theirs));
     });
-    expect(offered!.classes, 1);
-    expect(offered!.students, 2);
-    expect(offered!.createdAt, DateTime(2026, 12, 1, 9, 30));
-    expect((await repo.classes()).single.name, 'Old class');
-    expect(svc.status.value.needsFolder, isFalse);
+
+    test('app with data: sees both sides; replace backup with app data',
+        () async {
+      await repo.addClass('Mine');
+      BackupSummary? appSeen;
+      await svc.chooseFolder(onBackupFound: (f, app) async {
+        appSeen = app;
+        return FolderBackupChoice.replaceBackup;
+      });
+      expect(appSeen!.classes, 1);
+      expect((await repo.classes()).single.name, 'Mine');
+      expect((decodeBackup(folder.files[backupFileName]!)['classes'] as List)
+          .single['name'], 'Mine');
+    });
+
+    test('app with data: replace app data with the backup', () async {
+      await repo.addClass('Mine');
+      await svc.chooseFolder(
+          onBackupFound: (_, _) async => FolderBackupChoice.restore);
+      expect((await repo.classes()).single.name, 'Old class');
+      expect(folder.files[backupFileName], isNotNull);
+    });
+
+    test('app with data: cancel keeps the old folder and both copies',
+        () async {
+      await repo.addClass('Mine');
+      expect(await svc.chooseFolder(onBackupFound: (_, _) async => null),
+          isFalse);
+      expect(svc.status.value.hasFolder, isFalse);
+      expect(folder.files[backupFileName], same(theirs));
+      expect((await repo.classes()).single.name, 'Mine');
+    });
+
+    test('app with data: delete is never applied', () async {
+      await repo.addClass('Mine');
+      expect(
+          await svc.chooseFolder(
+              onBackupFound: (_, _) async =>
+                  FolderBackupChoice.deleteAndStartFresh),
+          isFalse);
+      expect(folder.files[backupFileName], same(theirs));
+    });
+
+    test('re-choosing the folder already in use asks nothing', () async {
+      await svc.chooseFolder(
+          onBackupFound: (_, _) async => FolderBackupChoice.restore);
+      var asked = false;
+      await svc.chooseFolder(onBackupFound: (_, _) async {
+        asked = true;
+        return null;
+      });
+      expect(asked, isFalse);
+    });
   });
 
-  test('discovery offers a kept .old copy only when its day file is missing',
+  test('findBackup: damaged or missing file falls back to the newest .old',
       () async {
-    final other = await openTestRepo();
-    await other.addClass('Kept');
-    final kept = await encodeBackup(other, now: DateTime(2026, 12, 5, 8));
-    await other.close();
-    // Day file missing (app killed mid-swap): its .old copy is offered.
-    folder.files['upasthiti-backup-2026-12-05.json.1764900000000.old'] = kept;
-    // Day file present: its .old leftover is ignored (and other apps' files
-    // that merely look similar are never considered).
-    folder.files[backupFileName(DateTime(2026, 12, 4))] = encodeBackupData({
-      'classes': [
-        {'id': 1, 'name': 'Day4', 'archived': 0}
-      ],
-      'students': [],
-      'attendance': [],
-    });
-    folder.files['upasthiti-backup-2026-12-04.json.1764800000000.old'] =
-        Uint8List.fromList(utf8.encode('stale'));
-    folder.files['report.pdf.123.old'] = Uint8List(0);
-
-    final found = await svc.findBackup('content://tree/x');
-    expect(found!.createdAt, DateTime(2026, 12, 5, 8));
-    expect(found.classes, 1);
-  });
-
-  test('a damaged day file falls back to that day\'s kept copy first',
-      () async {
-    Future<Uint8List> backupOf(String cls, DateTime at) async {
-      final r = await openTestRepo();
-      await r.addClass(cls);
-      final b = await encodeBackup(r, now: at);
-      await r.close();
-      return b;
-    }
-
-    folder.files[backupFileName(DateTime(2026, 12, 4))] =
-        await backupOf('Older day', DateTime(2026, 12, 4, 9));
-    folder.files[backupFileName(DateTime(2026, 12, 5))] =
+    folder.files[backupFileName] =
         Uint8List.fromList(utf8.encode('{"app":"upasthi')); // damaged
-    folder.files['upasthiti-backup-2026-12-05.json.100.old'] =
-        await backupOf('Kept older', DateTime(2026, 12, 5, 8));
-    folder.files['upasthiti-backup-2026-12-05.json.200.old'] =
-        await backupOf('Kept newer', DateTime(2026, 12, 5, 10));
+    folder.files['$backupFileName.100.old'] =
+        await backupOf('Kept older', at: DateTime(2026, 12, 5, 8));
+    folder.files['$backupFileName.200.old'] =
+        await backupOf('Kept newer', at: DateTime(2026, 12, 5, 10));
+    folder.files['upasthiti-backup-2026-12-04.json'] =
+        await backupOf('Old daily file'); // old design: ignored
+    folder.files['report.pdf.123.old'] = Uint8List(0);
+    expect((await svc.findBackup('u'))!.createdAt, DateTime(2026, 12, 5, 10));
 
-    final found = await svc.findBackup('content://tree/x');
-    expect(found!.createdAt, DateTime(2026, 12, 5, 10)); // newest kept copy
+    folder.files[backupFileName] =
+        await backupOf('Good', at: DateTime(2026, 12, 6));
+    expect((await svc.findBackup('u'))!.createdAt, DateTime(2026, 12, 6));
 
-    // A good day file is preferred over its .old copies.
-    folder.files[backupFileName(DateTime(2026, 12, 5))] =
-        await backupOf('Day file', DateTime(2026, 12, 5, 12));
-    expect((await svc.findBackup('content://tree/x'))!.createdAt,
-        DateTime(2026, 12, 5, 12));
-  });
-
-  test('app with data: no restore offer when choosing a folder', () async {
-    await repo.addClass('Mine');
-    final other = await openTestRepo();
-    await other.addClass('Theirs');
-    folder.files[backupFileName(DateTime(2026, 12, 1))] =
-        await encodeBackup(other);
-    await other.close();
-    var offered = false;
-    await svc.chooseFolder(onBackupFound: (_) async => offered = true);
-    expect(offered, isFalse);
-    expect((await repo.classes()).single.name, 'Mine');
+    folder.files
+      ..clear()
+      ..[backupFileName] = encodeBackupData(
+          {'classes': [], 'students': [], 'attendance': []});
+    expect(await svc.findBackup('u'), isNull); // empty backups don't count
   });
 
   test('restore refusal message is clear', () async {
@@ -351,56 +446,22 @@ void main() {
         svc.restoreBytes(backupWith({'name': '1 A', 'roll': 1})),
         throwsA(isA<FormatException>().having(
             (e) => e.message, 'message', contains('invalid student names'))));
+    await expectLater(
+        svc.restoreBytes(backupWith({'name': 'a' * 41, 'roll': 1})),
+        throwsA(isA<FormatException>().having(
+            (e) => e.message, 'message', contains('invalid student names'))));
   });
 
-  test('restoring keeps a copy of the current data in the folder', () async {
-    await svc.chooseFolder();
-    await repo.addClass('Current');
-    final other = await openTestRepo();
-    await other.addClass('Other');
-    final otherBytes = await encodeBackup(other);
-    await other.close();
-
-    await svc.restoreBytes(otherBytes);
-    final copies = folder.files.keys
-        .where((n) => n.startsWith('upasthiti-before-restore-'))
-        .toList();
-    expect(copies, hasLength(1));
-    expect(backupNamePattern.hasMatch(copies.single), isFalse); // never pruned
-    final saved = decodeBackup(folder.files[copies.single]!);
-    expect((saved['classes'] as List).single['name'], 'Current');
-    expect((await repo.classes()).single.name, 'Other');
-  });
-
-  test('Back up now cancels the pending automatic backup (no duplicate)',
+  test('a refused restore changes nothing in the app or the folder',
       () async {
-    final svc2 = BackupService(
-        repo: repo,
-        folder: folder,
-        localDir: tmp,
-        debounce: const Duration(milliseconds: 80));
-    await svc2.init();
-    await svc2.chooseFolder();
-    await repo.addClass('X'); // schedules an automatic backup (both services)
-    svc.dispose(); // keep only svc2 listening
-    final before = folder.writes;
-    await svc2.backupNow();
-    await Future<void>.delayed(const Duration(milliseconds: 200));
-    expect(folder.writes - before, 1);
-    svc2.dispose();
-  });
-
-  test('a refused restore leaves no safety copies behind', () async {
     await svc.chooseFolder();
     await repo.addClass('Mine');
-    final copiesBefore = folder.files.keys.length;
-    final empty = encodeBackupData({'classes': [], 'students': [], 'attendance': []});
+    await svc.flush();
+    final before = Map.of(folder.files);
+    final empty =
+        encodeBackupData({'classes': [], 'students': [], 'attendance': []});
     await expectLater(svc.restoreBytes(empty), throwsFormatException);
-    expect(folder.files.keys.where((n) => n.contains('before-restore')),
-        isEmpty);
-    expect(folder.files.keys.length, copiesBefore);
-    expect(tmp.listSync().where((f) => f.path.contains('before-restore')),
-        isEmpty);
+    expect(folder.files, before);
     expect((await repo.classes()).single.name, 'Mine');
   });
 
@@ -421,20 +482,15 @@ void main() {
   test('hasBackupFiles: by name only, and true when in doubt', () async {
     expect(await svc.hasBackupFiles('u'), isFalse);
     folder.files['other.pdf'] = Uint8List(0);
+    folder.files['upasthiti-backup-2026-12-01.json'] = Uint8List(0); // old
     expect(await svc.hasBackupFiles('u'), isFalse);
-    folder.files['upasthiti-backup-2026-12-01.json'] =
-        Uint8List.fromList(utf8.encode('damaged'));
+    folder.files[backupFileName] = Uint8List.fromList(utf8.encode('damaged'));
     expect(await svc.hasBackupFiles('u'), isTrue);
     folder.files.clear();
-    folder.files['upasthiti-backup-2026-12-01.json.123.old'] = Uint8List(0);
+    folder.files['$backupFileName.123.old'] = Uint8List(0);
     expect(await svc.hasBackupFiles('u'), isTrue);
     folder.failList = true;
     folder.files.clear();
     expect(await svc.hasBackupFiles('u'), isTrue);
-  });
-
-  test('cancelled pickers change nothing', () async {
-    folder.fileToPick = null;
-    expect(await svc.restoreFromPickedFile(), isFalse);
   });
 }

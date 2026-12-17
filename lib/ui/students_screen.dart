@@ -129,8 +129,7 @@ class StudentsScreen extends StatelessWidget {
                         trailing: PopupMenuButton<String>(
                           onSelected: (v) async {
                             if (v == 'restore') {
-                              await guard(context,
-                                  () => repo.setStudentArchived(s.id, false));
+                              await _restoreStudent(context, s);
                             } else if (v == 'delete') {
                               final ok = await confirm(context,
                                   title: 'Delete ${s.name} forever?',
@@ -165,14 +164,14 @@ class StudentsScreen extends StatelessWidget {
 
 class _RollText extends StatelessWidget {
   const _RollText(this.roll);
-  final int? roll;
+  final int roll;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
     return SizedBox(
       width: 36,
-      child: Text(roll?.toString() ?? '–',
+      child: Text('$roll',
           textAlign: TextAlign.center,
           style: t.textTheme.titleSmall
               ?.copyWith(color: t.colorScheme.onSurfaceVariant)),
@@ -186,11 +185,21 @@ Future<({String name, int roll})?> _editStudent(
   String name = '',
   int? roll,
   required Map<int, String> taken,
+  String action = 'Save',
+  bool nameEditable = true,
+  String? note,
 }) {
   return showDialog(
     context: context,
     builder: (_) =>
-        _StudentDialog(title: title, name: name, roll: roll, taken: taken),
+        _StudentDialog(
+            title: title,
+            name: name,
+            roll: roll,
+            taken: taken,
+            action: action,
+            nameEditable: nameEditable,
+            note: note),
   );
 }
 
@@ -200,9 +209,19 @@ class _StudentDialog extends StatefulWidget {
     required this.name,
     this.roll,
     required this.taken,
+    this.action = 'Save',
+    this.nameEditable = true,
+    this.note,
   });
 
   final String title;
+  final String action;
+
+  /// False when only the roll number may change (restoring a student).
+  final bool nameEditable;
+
+  /// Shown above the fields (e.g. why the roll number was changed).
+  final String? note;
   final String name;
   final int? roll;
 
@@ -244,14 +263,21 @@ class _StudentDialogState extends State<_StudentDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true, // fits with very large text and the keyboard open
       title: Text(widget.title),
       content: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (widget.note != null) ...[
+            Text(widget.note!),
+            const SizedBox(height: 8),
+          ],
           ListenableBuilder(
             listenable: _roll,
             builder: (context, _) => TextField(
               controller: _roll,
+              autofocus: !widget.nameEditable,
               keyboardType: TextInputType.number,
               inputFormatters: [
                 FilteringTextInputFormatter.digitsOnly,
@@ -269,7 +295,8 @@ class _StudentDialogState extends State<_StudentDialog> {
             listenable: _name,
             builder: (context, _) => TextField(
               controller: _name,
-              autofocus: true,
+              enabled: widget.nameEditable,
+              autofocus: widget.nameEditable,
               textCapitalization: TextCapitalization.words,
               decoration: InputDecoration(
                 labelText: 'Name',
@@ -289,7 +316,7 @@ class _StudentDialogState extends State<_StudentDialog> {
           listenable: Listenable.merge([_name, _roll]),
           builder: (context, _) => FilledButton(
             onPressed: _canSave ? _submit : null,
-            child: const Text('Save'),
+            child: Text(widget.action),
           ),
         ),
       ],
@@ -335,7 +362,7 @@ class _AddStudentsDialogState extends State<_AddStudentsDialog> {
                 ? problems.join('\n')
                 : '${problems.take(3).join('\n')}\n…and ${problems.length - 3} more.';
         final String helper = names.isEmpty
-            ? 'Roll numbers are given in this order, from $first.'
+            ? 'Roll numbers start at $first, in the order typed.'
             : names.length == 1
                 ? 'Will get roll no. $first.'
                 : 'Will get roll no. $first to $last, in this order.';
@@ -374,4 +401,28 @@ class _AddStudentsDialogState extends State<_AddStudentsDialog> {
       },
     );
   }
+}
+
+/// Restores [s]. If their roll number has meanwhile been given to someone
+/// else, asks for a new one first (the next free roll is filled in).
+Future<void> _restoreStudent(BuildContext context, Student s) async {
+  final repo = AppScope.of(context).repo;
+  final taken = await repo.rollsInUse(s.classId, exceptId: s.id);
+  if (!context.mounted) return;
+  if (rollProblem(s.roll, taken) == null) {
+    await guard(context, () => repo.setStudentArchived(s.id, false));
+    return;
+  }
+  final r = await _editStudent(context,
+      title: 'Restore ${s.name}',
+      name: s.name,
+      roll: nextFreeRoll(taken),
+      taken: taken,
+      action: 'Restore',
+      nameEditable: false,
+      note: 'Roll ${s.roll} is now ${taken[s.roll]}\'s, so a free roll '
+          'number is filled in. You can change it.');
+  if (r == null || !context.mounted) return;
+  await guard(
+      context, () => repo.setStudentArchived(s.id, false, newRoll: r.roll));
 }

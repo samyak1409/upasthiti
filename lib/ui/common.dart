@@ -86,6 +86,7 @@ Future<String?> askText(
   String initial = '',
   String action = 'Save',
   String? Function(String text)? validate,
+  String? message,
 }) {
   return showDialog<String>(
     context: context,
@@ -94,7 +95,8 @@ Future<String?> askText(
         label: label,
         initial: initial,
         action: action,
-        validate: validate),
+        validate: validate,
+        message: message),
   );
 }
 
@@ -105,9 +107,13 @@ class _TextDialog extends StatefulWidget {
     required this.initial,
     required this.action,
     this.validate,
+    this.message,
   });
 
   final String title, label, initial, action;
+
+  /// Shown above the box (e.g. why the dialog opened).
+  final String? message;
 
   /// Returns an error to show under the field (and block saving), or null.
   final String? Function(String text)? validate;
@@ -139,20 +145,31 @@ class _TextDialogState extends State<_TextDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true, // fits with very large text and the keyboard open
       title: Text(widget.title),
-      content: ListenableBuilder(
-        listenable: _c,
-        builder: (context, _) => TextField(
-          controller: _c,
-          autofocus: true,
-          textCapitalization: TextCapitalization.words,
-          decoration: InputDecoration(
-            labelText: widget.label,
-            errorText: _error,
-            errorMaxLines: 2,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (widget.message != null) ...[
+            Text(widget.message!),
+            const SizedBox(height: 8),
+          ],
+          ListenableBuilder(
+            listenable: _c,
+            builder: (context, _) => TextField(
+              controller: _c,
+              autofocus: true,
+              textCapitalization: TextCapitalization.words,
+              decoration: InputDecoration(
+                labelText: widget.label,
+                errorText: _error,
+                errorMaxLines: 2,
+              ),
+              onSubmitted: (_) => _submit(),
+            ),
           ),
-          onSubmitted: (_) => _submit(),
-        ),
+        ],
       ),
       actions: [
         TextButton(
@@ -254,10 +271,9 @@ Future<void> guard(BuildContext context, Future<void> Function() work) async {
     await work();
   } catch (e) {
     if (!context.mounted) return;
-    // Rule messages (e.g. roll numbers) are complete sentences on their own.
-    await showError(
-        context,
-        e is FormatException ? e.message : 'Could not save. ${errorText(e)}');
+    // Same form as a failed mark: title, then the reason (rule messages,
+    // e.g. roll numbers, are complete sentences on their own).
+    await showError(context, errorText(e), title: 'Could not save');
   }
 }
 

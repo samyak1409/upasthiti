@@ -79,7 +79,7 @@ class _ExportScreenState extends State<ExportScreen> {
       firstDate: firstDay,
       lastDate: today(),
       initialDateRange: _range,
-      helpText: 'Export attendance from – to',
+      helpText: 'Choose the dates to export',
     );
     if (r != null) {
       setState(() => _range = DateTimeRange(
@@ -120,7 +120,7 @@ class _ExportScreenState extends State<ExportScreen> {
     try {
       await work();
     } catch (e) {
-      if (mounted) await showError(context, errorText(e), title: 'Export failed');
+      if (mounted) await showError(context, errorText(e), title: 'Could not export');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -140,7 +140,7 @@ class _ExportScreenState extends State<ExportScreen> {
           fileUri = await backup.folder.saveAs(name, _xlsxMime, bytes,
               initialFolderUri: backup.status.value.folderUri);
           if (fileUri == null) return; // cancelled
-          where = 'Saved.'; // the name may have been changed in Save as
+          where = 'File saved.'; // the name may have been changed in Save as
         }
         if (!mounted) return;
         // Not awaited, so the screen stops showing "busy" behind it.
@@ -189,7 +189,7 @@ class _ExportScreenState extends State<ExportScreen> {
     try {
       await backup.folder.open(fileUri, _xlsxMime);
     } catch (e) {
-      if (mounted) await showError(context, errorText(e), title: 'Could not open');
+      if (mounted) await showError(context, errorText(e), title: 'Could not open the file');
     }
   }
 
@@ -245,9 +245,9 @@ class _ExportScreenState extends State<ExportScreen> {
                           DateTime(now.year, now.month, 0)),
                     ),
                     ActionChip(
-                      label: const Text('Session (from 1 Apr)'),
+                      label: const Text('Session (from 1 Jul)'),
                       onPressed: () => _quick(
-                          DateTime(now.month >= 4 ? now.year : now.year - 1, 4, 1),
+                          DateTime(now.month >= 7 ? now.year : now.year - 1, 7, 1),
                           now),
                     ),
                   ],
@@ -257,7 +257,7 @@ class _ExportScreenState extends State<ExportScreen> {
                 const SizedBox(height: 8),
                 if (classes.isEmpty)
                   const Text('No classes yet.')
-                else
+                else ...[
                   Card(
                     child: Column(
                       children: [
@@ -273,6 +273,15 @@ class _ExportScreenState extends State<ExportScreen> {
                       ],
                     ),
                   ),
+                  // Why Download and Share are greyed out.
+                  if (_selected.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+                      child: Text('Tick at least one class to export.',
+                          style: t.textTheme.bodySmall
+                              ?.copyWith(color: Colors.amber)),
+                    ),
+                ],
                 const SizedBox(height: 24),
                 Card(
                   clipBehavior: Clip.antiAlias,
@@ -295,13 +304,13 @@ class _ExportScreenState extends State<ExportScreen> {
                       ),
                       _optionTile(
                         'Clearer grid',
-                        'Weekdays, borders, shaded absences, % format',
+                        'Weekday row, borders, shaded absences, % signs',
                         _opts.clearerGrid,
                         (v) => _setOption(_kGrid, v, _with(clearerGrid: v)),
                       ),
                       _optionTile(
                         'Summary sheet',
-                        'When exporting several classes',
+                        'An overview sheet when exporting several classes',
                         _opts.summarySheet,
                         (v) => _setOption(_kSummary, v, _with(summarySheet: v)),
                       ),

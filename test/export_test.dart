@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:excel/excel.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:upasthiti/data/repository.dart';
 import 'package:upasthiti/services/excel_export.dart';
 
 import 'helpers.dart';
@@ -116,15 +117,55 @@ void main() {
     await repo.close();
   });
 
-  test('sheet names are sanitised and limited to 31 chars', () async {
+  test('sheet names are sanitised and within 31 chars', () async {
     final repo = await openTestRepo();
-    final c = await repo.addClass('Class 12/B [Maths]: a very long name indeed');
+    final c = await repo.addClass('12/B [Maths]: x*?');
     final bytes = buildWorkbook(
         [await repo.report(c, '2026-12-01', '2026-12-31')],
         DateTime(2026, 12, 1), DateTime(2026, 12, 31));
     final name = Excel.decodeBytes(bytes).tables.keys.single;
     expect(name.length, lessThanOrEqualTo(31));
     expect(name, isNot(matches(RegExp(r'[\[\]:*?/\\]'))));
+    await repo.close();
+  });
+
+  test('long class names are cut to 31 chars, even with a suffix', () {
+    const long = 'Class 11 Standard Applied Mathematics'; // 37 chars
+    ClassReport r() => const ClassReport(
+        className: long, students: [], dates: [], marks: {});
+    final bytes = buildWorkbook([r(), r()], DateTime(2026, 12, 1),
+        DateTime(2026, 12, 31));
+    final names = Excel.decodeBytes(bytes).tables.keys.toList();
+    expect(names, [
+      'Summary',
+      'Class 11 Standard Applied Mathe', // 31
+      'Class 11 Standard Applied M (2)', // 31
+    ]);
+  });
+
+  test('cutting never splits an emoji or ends on an apostrophe', () {
+    ClassReport r(String name) => ClassReport(
+        className: name, students: const [], dates: const [], marks: const {});
+    List<String> sheets(String name) => Excel.decodeBytes(buildWorkbook(
+            [r(name)], DateTime(2026, 12, 1), DateTime(2026, 12, 31)))
+        .tables
+        .keys
+        .toList();
+    // The emoji's two UTF-16 units sit at positions 30 and 31.
+    final emoji = sheets('${'a' * 30}🏆 team').single;
+    expect(emoji, 'a' * 30);
+    // The 31st character is an apostrophe.
+    final quote = sheets("${'b' * 30}' team").single;
+    expect(quote, 'b' * 30);
+  });
+
+  test('a class named History gets a sheet name Excel accepts', () async {
+    final repo = await openTestRepo();
+    final c = await repo.addClass('history');
+    final bytes = buildWorkbook(
+        [await repo.report(c, '2026-12-01', '2026-12-31')],
+        DateTime(2026, 12, 1), DateTime(2026, 12, 31));
+    expect(Excel.decodeBytes(bytes).tables.keys.single, 'History class');
     await repo.close();
   });
 
@@ -143,7 +184,7 @@ void main() {
     await repo.close();
   });
 
-  test('file name: readable, always coded, never colliding, bounded', () {
+  test('file name: class name or "N classes", plus the selection code', () {
     final from = DateTime(2026, 12, 1), to = DateTime(2026, 12, 16);
     ({int id, String name, bool archived}) c(int id, String name,
             [bool archived = false]) =>
@@ -152,53 +193,35 @@ void main() {
         exportFileName(from, to, cs);
 
     expect(f([c(4, '11-A Maths')]),
-        'Attendance 11-A Maths 2026-12-01 to 2026-12-16 #4.xlsx');
+        'Attendance 11-A Maths 2026-12-01 to 2026-12-16 (#4).xlsx');
     expect(f([c(7, '12-B Maths'), c(2, '11-A Maths')]),
-        'Attendance 12-B Maths, 11-A Maths 2026-12-01 to 2026-12-16 #2-7.xlsx');
+        'Attendance 2 classes 2026-12-01 to 2026-12-16 (#2,7).xlsx');
     expect(f([c(4, '11-A Maths', true)]),
-        'Attendance 11-A Maths (archived) 2026-12-01 to 2026-12-16 #4.xlsx');
-    expect(f([c(3, '12/B Maths #3')]),
-        'Attendance 12-B Maths -3 2026-12-01 to 2026-12-16 #3.xlsx');
+        'Attendance 11-A Maths (Archived) 2026-12-01 to 2026-12-16 (#4).xlsx');
+    expect(f([c(3, '12/B: Maths?')]),
+        'Attendance 12-B- Maths- 2026-12-01 to 2026-12-16 (#3).xlsx');
 
-    // Pairs that could collide before are different now.
-    final pairs = [
-      ([c(3, '12/B Maths')], [c(8, '12-B Maths #3')]),
-      ([c(4, 'X', true)], [c(9, 'X')]), // archived vs new class, same name
-      ([c(5, 'A, B')], [c(1, 'A'), c(2, 'B')]),
-    ];
-    for (final (a, b) in pairs) {
-      expect(f(a), isNot(f(b)));
-    }
-    // Same selection, same name (re-export replaces the older copy); the
-    // code doesn't depend on order.
-    expect(f([c(2, 'A'), c(1, 'B')]), f([c(2, 'A'), c(1, 'B')]));
-    expect(selectionCode([2, 1]), selectionCode([1, 2]));
+    // Never the same name for different selections (renamed / reused names).
+    expect(f([c(3, 'X')]), isNot(f([c(8, 'X')])));
+    expect(f([c(4, 'X', true)]), isNot(f([c(9, 'X')])));
+    expect(f([c(1, 'A'), c(2, 'B')]), isNot(f([c(1, 'A'), c(3, 'B')])));
+    // Same selection in any order: same name (re-export replaces it).
+    expect(f([c(2, 'A'), c(1, 'B')]), f([c(1, 'B'), c(2, 'A')]));
 
-    // Long selections: fixed-length hash, and the name stays bounded in
-    // bytes even with many classes and non-Latin names.
-    final many = [for (var i = 1; i <= 40; i++) c(i, 'कक्षा $i गणित विज्ञान')];
-    final name = f(many);
-    expect(name, contains(' #h'));
-    expect(utf8.encode(name).length, lessThan(200));
-    expect(selectionCode([for (var i = 1; i <= 40; i++) i]), hasLength(33));
-    // The pair GPT found colliding under the old 32-bit hash now differs.
-    expect(selectionCode([1, 2, 3, 12, 14, 19, 20, 22, 30, 31, 32, 33, 34]),
-        isNot(selectionCode([1, 2, 4, 6, 13, 18, 27, 30, 31, 32, 33, 34, 35])));
-    expect(selectionCode([1, 2, 3, 12, 14, 19, 20, 22]), '1-2-3-12-14-19-20-22');
-    expect(selectionCode([1, 2, 4, 6, 13, 18, 27, 30]), '1-2-4-6-13-18-27-30');
-    // Long selections really go through SHA-256, and different ones differ.
-    final longA = [for (var i = 1; i <= 20; i++) i];
-    final longB = [...longA.take(19), 21];
-    expect(([...longA]..sort()).join('-').length, greaterThan(40));
-    expect(selectionCode(longA), startsWith('h'));
-    expect(selectionCode(longB), startsWith('h'));
+    // Codes: plain IDs up to the limit, then a 64-bit checksum.
+    expect(selectionCode([3, 1, 2]), '1,2,3');
+    final plain = [for (var i = 1; i <= 30; i++) 1000 + i]; // 149 chars
+    expect(selectionCode(plain), plain.join(','));
+    final longA = [for (var i = 1; i <= 40; i++) 1000 + i];
+    final longB = [...longA.take(39), 2000];
+    expect(selectionCode(longA), matches(RegExp(r'^h[0-9a-f]{16}$')));
     expect(selectionCode(longA), isNot(selectionCode(longB)));
-    expect(selectionCode([3, 1, 2]), '1-2-3');
-    expect(selectionCode([for (var i = 40; i >= 1; i--) i]),
-        selectionCode([for (var i = 1; i <= 40; i++) i]));
-    final huge = f([c(1, 'क' * 200)]);
-    expect(utf8.encode(huge).length, lessThan(200));
-    expect(huge, startsWith('Attendance कककक')); // shortened, not "1 classes"
+    expect(selectionCode(longA.reversed.toList()), selectionCode(longA));
+    // Even "select all" of 999 classes stays far under Android's 255 bytes.
+    final all = [for (var i = 1; i <= 999; i++) c(i, 'Class $i')];
+    expect(utf8.encode(f(all)).length, lessThan(80));
+    // Longest one-class name (20 Devanagari letters) is fine too.
+    expect(utf8.encode(f([c(999, 'क' * 20)])).length, lessThan(120));
   });
 
   test('reports() reads all classes in one go', () async {

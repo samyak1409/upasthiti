@@ -1,7 +1,6 @@
 # Upasthiti (उपस्थिति)
 
-A minimal, offline attendance register for teachers. Open the app, tap a class, mark attendance, and you're done.
-Built so that one teacher's attendance records never depend on someone else's app, paywall, or bugs.
+An offline attendance register for teachers. Open the app, tap a class, mark attendance — a class of 40 takes under a minute, and every mark is saved the moment it's made.
 
 <p align="center">
   <img src="screenshots/01_home.png" width="240" />
@@ -11,66 +10,42 @@ Built so that one teacher's attendance records never depend on someone else's ap
   <img src="screenshots/03_paste_students.png" width="240" />
 </p>
 
+Walkthroughs: [DEMO.md](DEMO.md) (10 min) · [DEMO-QUICK.md](DEMO-QUICK.md) (3–5 min).
+
 ## Features
 
-- **Multiple classes.** Add, rename, archive and restore classes. Two current classes can't have the same name.
-- **Students.** One **Add students** button: type or paste names, one per line, in roll order. The app numbers them from the next free roll number. A name can't start with a digit, so a pasted numbered list (`1. Aditi`) is flagged for you to fix, never changed silently. Every student has a roll number, 1–999, unique among the class's current students; tap a student to edit their name or roll number.
-  Removing a student (after a short confirmation) hides them from daily marking but **keeps their past attendance**. You can restore them later, or delete them permanently from the "Removed students" section.
-- **Day-wise attendance.** Opens on today; use the arrows or the calendar to fill in past days (future days are blocked).
-  Students start *unmarked*. Tapping a student toggles them between **P** and **A**; a long press clears the mark.
-- **All present / All absent** buttons. Mark the majority in one tap, then fix the few exceptions.
-  If the tap would change marks already made, a short confirmation dialog appears first; on an unmarked day it applies straight away.
-- **Saved instantly.** Every tap is written to the on-device database right away, so there is no Save button and nothing to lose.
-- **Backup folder first.** On first launch the app asks for a backup folder and can't be used until one is chosen. If that folder later disappears or access is lost, the app asks again.
-  If the app has no data yet and the chosen folder already holds a backup (reinstall, new phone), it offers to restore the newest usable one right away.
-- **Excel export.** Pick a From–To range (or This month, Last month, or Session from 1 April) and the classes to include.
-  **Download Excel** saves straight into the backup folder (**Save directly to backup folder**, on by default). Untick it to get Android's "Save as" screen instead, which starts in the backup folder.
-  The file name includes the class names, the dates and a short code for the selected classes (e.g. `#4`), so exports of different selections never replace each other; re-exporting the same selection replaces the older copy. **Share** sends the file straight to WhatsApp, Gmail and similar apps.
-  You get a register-style `.xlsx` with one sheet per class: students as rows, dates as columns (P/A), then Present / Absent / Days / %.
-  **Excel options** (all on by default, remembered): low attendance (below 75%) in red; daily totals (Present / Absent / % present per day); a clearer grid (weekdays, borders, shaded absences, % as `85.7%`, legend); and a summary sheet when exporting several classes.
-  After downloading, the message has an **Open** button that opens the file in an Excel app.
-  Only days on which attendance was taken become columns.
-- **Automatic backup.** After every change, the app writes
-  `upasthiti-backup-YYYY-MM-DD.json` there and keeps the last 30 days that had changes. Before a restore, the app's current data is saved in the folder as `upasthiti-before-restore-….json`, so picking the wrong file can be undone. **Share latest backup** sends a fresh copy to Google Drive, email or WhatsApp, which protects against losing the phone. Restoring from such a file moves everything to a new phone.
-  A private copy is also kept inside the app, and Android's own app backup includes the database.
-- Dark UI with text 25% larger than Android's default (the phone's own font-size setting still applies on top), no internet permission, no accounts, no ads, no analytics.
+- **Attendance in a few taps.** Opens on today. Tap a student for P or A, hold to clear; **All present** handles the majority, then fix the few absentees. Past days are one arrow away. Bulk buttons never overwrite existing marks without asking.
+- **Students from a pasted list.** Paste names straight from WhatsApp or Excel, one per line; roll numbers are assigned in order. A numbered list (`1. Aditi`) is flagged, never silently altered. Students who leave keep their history and can be brought back, even if their roll number has since been reused.
+- **Excel, ready to hand in.** Any date range (This month, Last month, Session from 1 July), any classes. One register-style sheet per class with P/A per day, totals and percentages; below-75% students in red, daily totals and a summary sheet across classes. Saved to the backup folder and opened in one tap, or shared to WhatsApp or Gmail. Re-exporting the same selection updates the same file instead of piling up copies.
+- **A backup that can't be forgotten.** The app won't start without a backup folder. All data lives in one readable file, `upasthiti-backup.json`, kept current whenever you leave the app and checked against the app at every start. Writes are atomic, so a crash mid-save can't corrupt it.
+  - **Reinstall or a new phone:** choose the same folder and the app offers to restore it, showing what the backup holds first.
+  - **Restoring a file:** the app compares the file with the current data side by side and warns if it's older or has less.
+  - **Losing the phone:** "Share latest backup" sends a copy to Drive or email.
+- **Private by design.** No internet permission, no accounts, no ads, no analytics. Dark UI with text slightly larger than Android's default.
 
-## Maker's mark and sample data
-
-Every full screen ends with `CRAFTED WITH ♥ BY SAMYAK`, the same mark and behaviour as in Samyak's alarm apps. A single tap on SAMYAK opens samyak1409.github.io after a 1 s wait. **Seven quick taps** on the mark (each within 1 s of the last) load **sample data for testing**, but **only if the app has no data, a backup folder is chosen, and that folder holds no backup files** (pick a new, empty folder for testing); then a toast confirms it. Otherwise the taps do nothing, so real data and backups are never touched.
-
-The sample data has four Maths classes (11-A, 11-B, 12-A, 12-B) with 30–40 students each, attendance for the last 30 days (never today), Tuesdays and 2–3 random other days as holidays, a few students below 75%, one student who left mid-month, and one archived class.
+**Sample data:** tap `CRAFTED WITH ♥ BY SAMYAK` seven times in an empty app (with a backup folder holding no backup) to load four Maths classes with a month of realistic attendance. The guard conditions mean it can never touch real data.
 
 ## Tech
 
-Flutter. **Android only for now:** the backup-folder bridge (`MainActivity.kt`) exists only on Android, and the app can't be used without a backup folder. Everything else is cross-platform, so an iOS version would need just that bridge.
+Flutter, Android-only for now: the one platform-specific piece is the Storage Access Framework bridge in `MainActivity.kt`; everything else is cross-platform.
 
 ```
-lib/
-  data/        models, SQLite repository (sqflite), dates, pasted-list parser
-  services/    Excel export (excel), backup/restore + auto-backup scheduler
-  ui/          screens: setup, home, attendance, students, export, backup, archived classes
-android/.../MainActivity.kt   Storage Access Framework: pick folder, write/list/delete files, pick file, "Save as"
-test/        repository, parser, export, backup and widget-flow tests
+lib/data/      models, SQLite repository, dates, name and roll rules, sample data
+lib/services/  Excel export, backup/restore
+lib/ui/        screens and dialogs
+android/.../MainActivity.kt   folder and file access, Save as, open file
+test/          repository, rules, export, backup and widget tests
 ```
 
-Design rules:
-- Dates are stored as local `yyyy-MM-dd` strings, so a time-zone change can never move a record to another day.
-- Foreign keys use `ON DELETE CASCADE`. Restore runs in a single transaction: if the backup file is invalid, nothing changes.
-- The marking screen chains its writes so they reach the database in tap order.
+Dates are stored as local `yyyy-MM-dd`, so a time-zone change can never move a record to another day. Restores run in a single transaction: an invalid file changes nothing.
 
-## Build & install
+## Build
 
 ```bash
 flutter test
-flutter build apk --release
-# then install build/app/outputs/flutter-apk/app-release.apk on the phone
+# 64-bit ARM (all modern phones): ~18 MB
+flutter build apk --release --target-platform android-arm64 --split-debug-info=build/symbols
+# install build/app/outputs/flutter-apk/app-release.apk
 ```
 
-### Release signing key (important)
-
-Release builds are signed with `android/app/upasthiti-release.jks`, whose passwords are in `android/key.properties`.
-Both files are **git-ignored**. **Keep a copy of both somewhere safe** (for example, a password manager).
-Android only installs an update over the existing app if it is signed with the same key. Without the key you would have to
-uninstall the app (which deletes its data) and restore from a backup.
-If `key.properties` is missing, the build falls back to the debug key.
+**Signing key:** release builds use `android/app/upasthiti-release.jks` with passwords in `android/key.properties`. Both are git-ignored — **keep a safe copy of both**, since updates only install over the app when signed with the same key. Without `key.properties` the build falls back to the debug key.

@@ -164,6 +164,8 @@ void main() {
     final a = await repo.addClass('11-A Maths');
     await expectLater(repo.addClass('11-a maths'), throwsFormatException);
     await expectLater(repo.addClass('  '), throwsFormatException);
+    await repo.deleteClass(await repo.addClass('a' * 20)); // longest allowed
+    await expectLater(repo.addClass('b' * 21), throwsFormatException);
     final b = await repo.addClass('12-B Maths');
     await expectLater(repo.renameClass(b, '11-A MATHS'), throwsFormatException);
     await repo.renameClass(a, '11-A Maths'); // own name is fine
@@ -172,10 +174,13 @@ void main() {
     await repo.setClassArchived(a, true);
     final c = await repo.addClass('11-A Maths');
     await expectLater(repo.setClassArchived(a, false), throwsFormatException);
-    await repo.renameClass(c, '11-A Maths 2027');
-    await repo.setClassArchived(a, false);
+    // Restored under a new name instead (which must be free too).
+    await expectLater(repo.setClassArchived(a, false, newName: '12-b maths'),
+        throwsFormatException);
+    await repo.setClassArchived(a, false, newName: '11-A Maths 2025');
     expect(await repo.classNamesInUse(),
-        {'11-a maths', '12-b maths', '11-a maths 2027'});
+        {'11-a maths', '12-b maths', '11-a maths 2025'});
+    expect(c, isNot(a));
   });
 
   test('hasAnyData is false only for a completely empty database', () async {

@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:crypto/crypto.dart';
 import 'package:excel/excel.dart';
 import 'package:intl/intl.dart';
 
@@ -228,7 +227,7 @@ _ClassTotals _writeClassSheet(Sheet sheet, ClassReport r, DateTime from,
     if (_isLow(p, a)) low++;
     sumP += p;
     sumA += a;
-    put(0, row, s.roll == null ? null : IntCellValue(s.roll!), st.center);
+    put(0, row, IntCellValue(s.roll), st.center);
     put(1, row, TextCellValue(s.archived ? '${s.name} (left)' : s.name),
         isLow ? st.nameLow : st.name);
     put(totalsCol, row, IntCellValue(p), st.center);
@@ -321,76 +320,76 @@ void _writeSummary(Sheet sheet, List<ClassReport> reports,
 
 double _round1(double v) => (v * 10).roundToDouble() / 10;
 
-/// Excel sheet names: max 31 chars, none of []:*?/\\, unique (case-insensitive).
+/// Excel sheet names: at most 31 characters (Excel refuses longer ones),
+/// none of []:*?/\\, unique (case-insensitive). Class names are limited to
+/// 20 characters, but names are still cut here in case that limit changes.
 String _uniqueSheetName(String raw, Set<String> used) {
   var base = raw.replaceAll(RegExp(r"[\[\]:*?/\\]"), '-').trim();
   base = base.replaceAll(RegExp(r"^'+|'+$"), '').trim();
   if (base.isEmpty) base = 'Class';
-  if (base.length > 31) base = base.substring(0, 31);
+  // Excel refuses a sheet named "History" (it reserves that name).
+  if (base.toLowerCase() == 'history') base = 'History class';
+  if (base.length > 31) base = _cut(base, 31);
   var name = base;
   var n = 2;
   while (used.contains(name.toLowerCase())) {
-    final suffix = ' ($n)';
+    final suffix = ' (${n++})';
     name = base.length + suffix.length > 31
-        ? base.substring(0, 31 - suffix.length) + suffix
+        ? _cut(base, 31 - suffix.length) + suffix
         : base + suffix;
-    n++;
   }
   used.add(name.toLowerCase());
   return name;
 }
 
-/// File name like
-/// "Attendance 11-A Maths 2026-12-01 to 2026-12-16 #4.xlsx".
+/// The first [max] UTF-16 units of [s], never splitting an emoji (a
+/// surrogate pair), without a trailing apostrophe (Excel refuses sheet
+/// names ending in one) or trailing spaces.
+String _cut(String s, int max) {
+  var out = s.substring(0, max);
+  final last = out.codeUnitAt(out.length - 1);
+  if (last >= 0xD800 && last <= 0xDBFF) out = out.substring(0, max - 1);
+  return out.replaceAll(RegExp(r"[' ]+$"), '');
+}
+
+/// File name, e.g.
+///   one class:   "Attendance 11-A Maths 2026-12-01 to 2026-12-16 (#4).xlsx"
+///   several:     "Attendance 3 classes 2026-12-01 to 2026-12-16 (#2,4,7).xlsx"
 ///
-/// The `#…` code identifies the selected classes, so two different
-/// selections never get the same name (an export is never silently replaced
-/// by an unrelated one), while re-exporting the same selection and dates
-/// gives the same name. The readable part is capped in bytes, so the whole
-/// name stays well under Android's 255-byte limit.
+/// The `(#…)` code is the selected classes' IDs, so re-exporting the same
+/// selection and dates replaces the older file, while a different selection
+/// never gets the same name (even if a class was renamed or a name reused).
 String exportFileName(DateTime from, DateTime to,
     List<({int id, String name, bool archived})> classes) {
-  final labels = [
-    for (final c in classes)
-      '${c.name.replaceAll(RegExp(r'[\\/:*?"<>|#]'), '-').trim()}'
-          '${c.archived ? ' (archived)' : ''}',
-  ];
-  var who = labels.join(', ');
-  if (_bytes(who) > _maxLabelBytes) {
-    if (labels.length == 1) {
-      who = _cutToBytes(who, _maxLabelBytes); // one very long class name
-    } else {
-      who = '${labels.first} and ${labels.length - 1} more';
-      if (_bytes(who) > _maxLabelBytes) who = '${labels.length} classes';
-    }
+  final String who;
+  if (classes.length == 1) {
+    final c = classes.single;
+    // Characters Android doesn't allow in file names become "-".
+    who = '${c.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '-').trim()}'
+        '${c.archived ? ' (Archived)' : ''}';
+  } else {
+    who = '${classes.length} classes';
   }
   return 'Attendance $who ${dayKey(from)} to ${dayKey(to)} '
-      '#${selectionCode([for (final c in classes) c.id])}.xlsx';
+      '(#${selectionCode([for (final c in classes) c.id])}).xlsx';
 }
 
-const int _maxLabelBytes = 120;
-
-int _bytes(String s) => utf8.encode(s).length;
-
-/// The longest prefix of [s] (whole characters) that fits in [max] bytes.
-String _cutToBytes(String s, int max) {
-  final out = StringBuffer();
-  for (final r in s.runes) {
-    final ch = String.fromCharCode(r);
-    if (_bytes('$out$ch') > max) break;
-    out.write(ch);
-  }
-  return out.toString().trim();
-}
-
-/// Code for a set of class IDs. Normally the sorted IDs themselves ("4",
-/// "2-5-7"), which is unique by construction. Only for very long lists,
-/// "h" + 128 bits of SHA-256 of that list (32 hex characters): a different
-/// selection with the same code is practically impossible. The "h" keeps
-/// the two forms apart.
+/// Code for a set of class IDs: the sorted IDs ("4", "2,4,7"). Only if that
+/// would be very long (a "select all" over many years), a short checksum of
+/// it instead ("h" + 16 hex digits), keeping the file name well under
+/// Android's 255-byte limit.
 String selectionCode(List<int> ids) {
-  final text = ([...ids]..sort()).join('-');
-  if (text.length <= 40) return text;
-  final digest = sha256.convert(utf8.encode(text)).bytes.take(16);
-  return 'h${digest.map((b) => b.toRadixString(16).padLeft(2, '0')).join()}';
+  final text = ([...ids]..sort()).join(',');
+  if (text.length <= maxPlainCode) return text;
+  // 64-bit FNV-1a: tiny, stable, and spreads different lists apart.
+  var h = 0xcbf29ce484222325;
+  for (final b in utf8.encode(text)) {
+    h = (h ^ b) * 0x100000001b3;
+  }
+  // As 16 hex digits (two 32-bit halves: Dart ints are signed).
+  String hex(int v) => (v & 0xffffffff).toRadixString(16).padLeft(8, '0');
+  return 'h${hex(h >> 32)}${hex(h)}';
 }
+
+/// Longest plain code (about 30 classes) before the checksum is used.
+const int maxPlainCode = 150;

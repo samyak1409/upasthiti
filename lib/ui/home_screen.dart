@@ -101,7 +101,7 @@ class _HomeScreenState extends State<HomeScreen> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _addClass(context),
         icon: const Icon(Icons.add),
-        label: const Text('Class'),
+        label: const Text('Add class'),
       ),
       body: RepoBuilder<(List<SchoolClass>, Map<int, DaySummary>)>(
         load: (repo) async =>
@@ -112,7 +112,7 @@ class _HomeScreenState extends State<HomeScreen> {
             return EmptyState(
               icon: Icons.class_outlined,
               title: 'No classes yet',
-              message: 'Tap "+ Class" below to add your first class.',
+              message: 'Tap "Add class" below to add your first class.',
             );
           }
           return ListView(
@@ -163,9 +163,8 @@ class _ClassCard extends StatelessWidget {
         final ok = await confirm(context,
             title: 'Archive ${cls.name}?',
             message:
-                'It will be hidden from this list. All its attendance is kept '
-                'and can still be exported. You can restore it any time from '
-                '"Archived classes".',
+                'It moves to "Archived classes", where you can restore it. '
+                'Its attendance is kept and can still be exported.',
             action: 'Archive');
         if (ok && context.mounted) {
           await guard(context, () => repo.setClassArchived(cls.id, true));
@@ -186,7 +185,8 @@ class _ClassCard extends StatelessWidget {
       status = 'Done · ${s.present} present, ${s.absent} absent';
       color = presentColor;
     } else if (s.notStarted) {
-      status = 'Not taken today · ${s.total} students';
+      status = 'Not taken today · ${s.total} '
+          'student${s.total == 1 ? '' : 's'}';
       color = t.colorScheme.onSurfaceVariant;
     } else {
       status = 'Incomplete · ${s.marked} of ${s.total} marked';

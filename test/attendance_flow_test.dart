@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -30,9 +30,7 @@ void main() {
       s2 = await repo.addStudent(classId, 'Bela', roll: 2);
       backup = BackupService(
           repo: repo,
-          folder: FakeFolder(),
-          localDir: Directory.systemTemp.createTempSync('upasthiti_w'),
-          debounce: const Duration(hours: 1));
+          folder: FakeFolder());
       await backup.init();
       await backup.chooseFolder();
     });
@@ -210,9 +208,7 @@ void main() {
       await repo.addClass('11-A Maths');
       backup = BackupService(
           repo: repo,
-          folder: folder,
-          localDir: Directory.systemTemp.createTempSync('upasthiti_s'),
-          debounce: const Duration(hours: 1));
+          folder: folder);
       await backup.init();
     });
     await tester.pumpWidget(UpasthitiApp(repo: repo, backup: backup));
@@ -246,15 +242,15 @@ void main() {
       final other = await openTestRepo();
       final c = await other.addClass('12-B Maths');
       await other.addStudents(c, ['Aditi', 'Diya']);
-      folder.files[backupFileName(DateTime(2026, 12, 1))] =
+      final a = (await other.students(c)).first.id;
+      await other.setMark(a, '2026-11-30', true);
+      folder.files[backupFileName] =
           await encodeBackup(other, now: DateTime(2026, 12, 1, 13, 5));
       await other.close();
       repo = await openTestRepo();
       backup = BackupService(
           repo: repo,
-          folder: folder,
-          localDir: Directory.systemTemp.createTempSync('upasthiti_r'),
-          debounce: const Duration(hours: 1));
+          folder: folder);
       await backup.init();
     });
     Future<void> settle() async {
@@ -269,12 +265,25 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Choose backup folder'));
     await settle();
-    expect(find.text('Restore backup?'), findsOneWidget);
+    expect(find.text('Backup found'), findsOneWidget);
     expect(
-        find.text('This folder has a backup from 1 Dec 2026, 1:05 PM '
-            '(1 class, 2 students).'),
+        find.text('This folder has a backup (1 class, 2 students, last '
+            'attendance 30 Nov 2026, last saved 1 Dec 2026).'),
         findsOneWidget);
-    await tester.tap(find.text('Restore'));
+    // No "Not now": only restore or delete (and back doesn't close it).
+    expect(find.text('Not now'), findsNothing);
+    expect(find.text('Delete it and start fresh'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle();
+    expect(find.text('Backup found'), findsOneWidget);
+    // Delete asks again; cancelling returns to the question.
+    await tester.tap(find.text('Delete it and start fresh'));
+    await settle();
+    expect(find.text('Delete this backup?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await settle();
+    expect(find.text('Backup found'), findsOneWidget);
+    await tester.tap(find.text('Restore it'));
     await settle();
     await settle(); // home loads its list after the restore
     expect(find.text('12-B Maths'), findsOneWidget);
@@ -296,9 +305,7 @@ void main() {
       await repo.addStudents(c, ['Aditi']);
       backup = BackupService(
           repo: repo,
-          folder: FakeFolder(),
-          localDir: Directory.systemTemp.createTempSync('upasthiti_d'),
-          debounce: const Duration(hours: 1));
+          folder: FakeFolder());
       await backup.init();
       await backup.chooseFolder();
     });
@@ -351,9 +358,7 @@ void main() {
       await repo.addStudents(c, ['Aditi']);
       backup = BackupService(
           repo: repo,
-          folder: folder,
-          localDir: Directory.systemTemp.createTempSync('upasthiti_o'),
-          debounce: const Duration(hours: 1));
+          folder: folder);
       await backup.init();
       await backup.chooseFolder();
     });
@@ -399,15 +404,13 @@ void main() {
       late BackupService backup;
       await tester.runAsync(() async {
         repo = await openTestRepo();
-        final c = await repo.addClass('11th B - Mathematics (Section 2)');
+        final c = await repo.addClass('12th B Maths Sec 2A');
         await repo.addStudents(c, ['Aditi Sharma Kumar Verma', 'Diya']);
         final archived = await repo.addClass('Old class');
         await repo.setClassArchived(archived, true);
         backup = BackupService(
             repo: repo,
-            folder: FakeFolder(),
-            localDir: Directory.systemTemp.createTempSync('upasthiti_f'),
-            debounce: const Duration(hours: 1));
+            folder: FakeFolder());
         await backup.init();
         await backup.chooseFolder();
       });
@@ -438,11 +441,11 @@ void main() {
       await tester.pumpWidget(UpasthitiApp(repo: repo, backup: backup));
       await visit('Home');
 
-      await tester.tap(find.text('Class')); // + Class
+      await tester.tap(find.text('Add class'));
       await visit('New class dialog');
       await closeDialog();
 
-      await tester.tap(find.text('11th B - Mathematics (Section 2)'));
+      await tester.tap(find.text('12th B Maths Sec 2A'));
       await visit('Attendance');
       await tester.tap(find.text('Aditi Sharma Kumar Verma'));
       await tester.tap(find.text('All absent'));
@@ -491,18 +494,16 @@ void main() {
       (tester) async {
     late Repository repo;
     late BackupService backup;
-    late int a;
+    late int a, c;
     await tester.runAsync(() async {
       repo = await openTestRepo();
-      final c = await repo.addClass('11-A Maths');
+      c = await repo.addClass('11-A Maths');
       a = await repo.addStudent(c, 'Aditi', roll: 1);
       await repo.setStudentArchived(a, true);
       await repo.addStudent(c, 'Kriti', roll: 1); // takes roll 1
       backup = BackupService(
           repo: repo,
-          folder: FakeFolder(),
-          localDir: Directory.systemTemp.createTempSync('upasthiti_e'),
-          debounce: const Duration(hours: 1));
+          folder: FakeFolder());
       await backup.init();
       await backup.chooseFolder();
     });
@@ -526,10 +527,32 @@ void main() {
     await settle();
     await tester.tap(find.text('Restore'));
     await settle();
-    // Explained in a dialog that stays until OK.
-    expect(find.byType(AlertDialog), findsOneWidget);
-    expect(find.text("Roll 1 is now Kriti's. Change Kriti's roll first."),
+    // Roll 1 is Kriti's now: asked for a new roll, the next free one filled in.
+    expect(find.text('Restore Aditi'), findsOneWidget);
+    expect(
+        find.text("Roll 1 is now Kriti's, so a free roll number is filled "
+            'in. You can change it.'),
         findsOneWidget);
+    final roll = find.widgetWithText(TextField, 'Roll no.');
+    expect(tester.widget<TextField>(roll).controller!.text, '2');
+    FilledButton restoreButton() => tester
+        .widget<FilledButton>(find.widgetWithText(FilledButton, 'Restore'));
+    expect(restoreButton().onPressed, isNotNull);
+    await tester.enterText(roll, '1');
+    await tester.pump();
+    expect(find.text('Roll 1 is taken by Kriti.'), findsOneWidget);
+    expect(restoreButton().onPressed, isNull); // still clashing
+    await tester.enterText(roll, '2');
+    await tester.pump();
+
+    // Roll 2 gets taken meanwhile: the refusal is explained in a dialog.
+    await tester.runAsync(() => repo.addStudent(c, 'Meera', roll: 2));
+    await settle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Restore'));
+    await settle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.text('Roll 2 is taken by Meera.'), findsOneWidget);
+    expect(find.text('Could not save'), findsOneWidget); // same form as T15
     await tester.pump(const Duration(seconds: 10));
     expect(find.byType(AlertDialog), findsOneWidget);
 
@@ -545,6 +568,21 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.text('Removed students (1)'), findsOneWidget); // not restored
 
+    // Restoring again with a free roll works.
+    if (find.text('Aditi').evaluate().isEmpty) {
+      await tester.tap(find.text('Removed students (1)'));
+      await settle();
+    }
+    await tester.tap(find.byType(PopupMenuButton<String>).last);
+    await settle();
+    await tester.tap(find.text('Restore'));
+    await settle();
+    expect(tester.widget<TextField>(roll).controller!.text, '3');
+    await tester.tap(find.widgetWithText(FilledButton, 'Restore'));
+    await settle();
+    expect(find.text('Removed students (1)'), findsNothing);
+    expect(find.text('Aditi'), findsOneWidget);
+
     backup.dispose();
     await tester.runAsync(repo.close);
   });
@@ -557,9 +595,7 @@ void main() {
       repo = await openTestRepo();
       backup = BackupService(
           repo: repo,
-          folder: FakeFolder(),
-          localDir: Directory.systemTemp.createTempSync('upasthiti_s7'),
-          debounce: const Duration(hours: 1));
+          folder: FakeFolder());
       await backup.init();
       await backup.chooseFolder();
     });
@@ -634,9 +670,7 @@ void main() {
       repo = await openTestRepo();
       backup = BackupService(
           repo: repo,
-          folder: FakeFolder(),
-          localDir: Directory.systemTemp.createTempSync('upasthiti_s0'),
-          debounce: const Duration(hours: 1));
+          folder: FakeFolder());
       await backup.init();
     });
     await tester.pumpWidget(UpasthitiApp(repo: repo, backup: backup));
@@ -664,17 +698,15 @@ void main() {
     await tester.runAsync(() async {
       final other = await openTestRepo();
       await other.addClass('Real class');
-      folder.files[backupFileName(DateTime(2026, 12, 1))] =
-          await encodeBackup(other);
       await other.close();
+      // A backup file that can't be read: still never overwritten.
+      folder.files[backupFileName] = Uint8List.fromList([1, 2, 3]);
       repo = await openTestRepo();
       backup = BackupService(
           repo: repo,
-          folder: folder,
-          localDir: Directory.systemTemp.createTempSync('upasthiti_sb'),
-          debounce: const Duration(hours: 1));
+          folder: folder);
       await backup.init();
-      await backup.chooseFolder(); // restore declined (no prompt handler)
+      await backup.chooseFolder(); // unreadable: nothing to ask about
     });
     await tester.pumpWidget(UpasthitiApp(repo: repo, backup: backup));
     await tester.runAsync(

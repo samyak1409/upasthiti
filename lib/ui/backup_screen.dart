@@ -27,7 +27,7 @@ class BackupScreen extends StatelessWidget {
       body: ValueListenableBuilder<BackupStatus>(
         valueListenable: backup.status,
         builder: (context, s, _) {
-          final ok = s.hasFolder && s.lastError == null;
+          final ok = s.lastError == null;
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             children: [
@@ -47,11 +47,11 @@ class BackupScreen extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              !s.hasFolder
-                                  ? 'Automatic backup is off'
-                                  : s.lastError != null
-                                      ? 'Backup needs attention'
-                                      : 'Automatic backup is on',
+                              // A folder is always set here: the app is
+                              // locked on the setup screen until one is.
+                              s.lastError != null
+                                  ? 'Backup needs attention'
+                                  : 'Automatic backup is on',
                               style: t.textTheme.titleMedium,
                             ),
                             const SizedBox(height: 4),
@@ -80,18 +80,24 @@ class BackupScreen extends StatelessWidget {
                   children: [
                     ListTile(
                       leading: const Icon(Icons.folder_outlined),
-                      title: Text(s.hasFolder
-                          ? 'Backup folder: ${s.folderName ?? 'not accessible'}'
-                          : 'Choose backup folder'),
-                      subtitle: Text(s.hasFolder
-                          ? 'Tap to change'
-                          : 'Pick it once. Backups then happen by themselves.'),
-                      onTap: () => guard(context, () async {
-                        await backup.chooseFolder(
-                          onBackupFound: (found) =>
-                              offerFoundBackup(context, backup, found),
-                        );
-                      }),
+                      title: Text(
+                          'Backup folder: ${s.folderName ?? 'not accessible'}'),
+                      subtitle: const Text('Tap to change'),
+                      onTap: () async {
+                        try {
+                          await backup.chooseFolder(
+                            onBackupFound: (found, app) =>
+                                askFolderBackup(context, found, app),
+                          );
+                        } catch (e) {
+                          if (!context.mounted) return;
+                          // A refused restore is about the backup, not the folder.
+                          await showError(context, errorText(e),
+                              title: e is FormatException
+                                  ? 'Could not restore'
+                                  : 'Could not use that folder');
+                        }
+                      },
                     ),
                     const Divider(height: 1),
                     ListTile(
@@ -118,7 +124,7 @@ class BackupScreen extends StatelessWidget {
                               context,
                               (backup.status.value.lastError ?? 'Please try again.')
                                   .replaceFirst('Last backup failed: ', ''),
-                              title: 'Backup failed');
+                              title: 'Could not back up');
                         }
                       },
                     ),
@@ -143,18 +149,19 @@ class BackupScreen extends StatelessWidget {
               const SizedBox(height: 16),
               Text(
                 'How it works\n'
-                '• After every change, the app saves a backup file named '
-                '"upasthiti-backup-<date>.json" into the folder you chose. '
-                'Backups from the last $keepBackups days with changes are kept.\n'
+                '• All your data is kept in one file, '
+                '"$backupFileName", in the folder you chose. It is updated '
+                'whenever you leave the app (home button, switching apps or '
+                'locking the phone), or with "Back up now".\n'
                 '• The folder is on this phone. To be safe even if the phone '
                 'is lost, use "Share latest backup" now and then to send a '
                 'copy to Google Drive or email.\n'
-                '• Before a restore, the data in the app is saved there as '
-                '"upasthiti-before-restore-….json", in case the wrong file '
-                'was picked.\n'
+                '• Before a restore, the app shows the file next to your '
+                'current data and warns if the file is older or has less.\n'
                 '• Files in that folder are not deleted if the app is '
                 'uninstalled. To move to a new phone, install the app and '
-                'use "Restore from backup file".',
+                'choose the folder with the backup (or use "Restore from '
+                'backup file").',
                 style: t.textTheme.bodySmall
                     ?.copyWith(color: t.colorScheme.onSurfaceVariant, height: 1.5),
               ),
@@ -177,7 +184,8 @@ class BackupScreen extends StatelessWidget {
       final dir = Directory('${(await getTemporaryDirectory()).path}/share');
       if (await dir.exists()) await dir.delete(recursive: true);
       await dir.create(recursive: true);
-      final file = File('${dir.path}/${backupFileName(today())}');
+      // Dated, so shared copies are easy to tell apart.
+      final file = File('${dir.path}/upasthiti-backup-${dayKey(today())}.json');
       await file.writeAsBytes(bytes, flush: true);
       await SharePlus.instance.share(ShareParams(
         files: [XFile(file.path, mimeType: 'application/json')],
@@ -192,21 +200,19 @@ class BackupScreen extends StatelessWidget {
 
   Future<void> _restore(BuildContext context) async {
     final backup = AppScope.of(context).backup;
-    final ok = await confirm(context,
-        title: 'Restore from a backup?',
-        message: 'All classes, students and attendance currently in the app '
-            'will be replaced by the backup you pick.',
-        action: 'Pick file',
-        destructive: true);
-    if (!ok || !context.mounted) return;
     try {
-      final restored = await backup.restoreFromPickedFile();
-      if (restored && context.mounted) {
-        showMessage(context, 'Restored successfully');
+      final file = await backup.pickBackupFile();
+      if (file == null || !context.mounted) return;
+      final app = await backup.currentSummary();
+      if (!context.mounted) return;
+      if (!await confirmRestore(context, file, app) || !context.mounted) {
+        return;
       }
+      await backup.restoreBytes(file.bytes);
+      if (context.mounted) showMessage(context, 'Restored successfully');
     } catch (e) {
       if (context.mounted) {
-        await showError(context, errorText(e), title: 'Restore failed');
+        await showError(context, errorText(e), title: 'Could not restore');
       }
     }
   }

@@ -71,7 +71,7 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 if (pending != null) {
-                    result.error("busy", "A picker is already open", null)
+                    result.error("busy", "A file picker is already open.", null)
                 } else {
                     pendingBytes = call.argument<ByteArray>("bytes")!!
                     startPicker(intent, REQ_SAVE, result)
@@ -100,8 +100,8 @@ class MainActivity : FlutterActivity() {
                 val uri: String = call.argument("uri")!!
                 val name: String = call.argument("name")!!
                 val bytes: ByteArray = call.argument("bytes")!!
-                val dir = tree(uri) ?: throw IllegalStateException("Backup folder not found")
-                if (!hasAccess(uri)) throw IllegalStateException("No access to backup folder")
+                val dir = tree(uri) ?: throw IllegalStateException("Backup folder not found.")
+                if (!hasAccess(uri)) throw IllegalStateException("No access to the backup folder.")
                 writeReplacing(dir, name, bytes)
             }
             "listFiles" -> background(result) { listStrict(call.argument("uri")!!) }
@@ -109,7 +109,7 @@ class MainActivity : FlutterActivity() {
                 val file = tree(call.argument("uri")!!)?.findFile(call.argument("name")!!)
                 file?.let {
                     contentResolver.openInputStream(it.uri).use { input ->
-                        (input ?: throw IllegalStateException("Could not open file")).readBytes()
+                        (input ?: throw IllegalStateException("Could not open the file.")).readBytes()
                     }
                 }
             }
@@ -142,9 +142,9 @@ class MainActivity : FlutterActivity() {
         val stamp = System.currentTimeMillis()
         val tmpName = "$name.$stamp.tmp"
         val tmp = dir.createFile(OCTET, tmpName)
-            ?: throw IllegalStateException("Could not create $tmpName")
+            ?: throw IllegalStateException("Could not write to the backup folder.")
         try {
-            writeTo(tmp, bytes, tmpName)
+            writeTo(tmp, bytes)
         } catch (e: Exception) {
             tmp.delete() // incomplete; any old file is untouched
             throw e
@@ -163,9 +163,9 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * For each backup ("upasthiti-backup-<date>.json") whose file is missing
-     * but which has a "<name>.<stamp>.old" leftover, renames the newest .old
-     * back to the real name. Only Upasthiti's own backup files are touched;
+     * If the backup ("upasthiti-backup.json") is missing but a
+     * "<name>.<stamp>.old" leftover exists, renames the newest .old back to
+     * the real name. Only Upasthiti's own backup files are touched;
      * nothing else in the folder is ever renamed.
      */
     private fun recoverOrphans(dir: DocumentFile) {
@@ -193,10 +193,10 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun writeTo(file: DocumentFile, bytes: ByteArray, label: String) {
+    private fun writeTo(file: DocumentFile, bytes: ByteArray) {
         // "wt" = write + truncate.
         contentResolver.openOutputStream(file.uri, "wt").use { out ->
-            (out ?: throw IllegalStateException("Could not open $label")).write(bytes)
+            (out ?: throw IllegalStateException("Could not write to the backup folder.")).write(bytes)
         }
     }
 
@@ -208,15 +208,15 @@ class MainActivity : FlutterActivity() {
      * and refuse whenever in doubt.
      */
     private fun listStrict(uri: String): List<String> {
-        if (tree(uri) == null) throw IllegalStateException("Backup folder not found")
-        if (!hasAccess(uri)) throw IllegalStateException("No access to backup folder")
+        if (tree(uri) == null) throw IllegalStateException("Backup folder not found.")
+        if (!hasAccess(uri)) throw IllegalStateException("No access to the backup folder.")
         val treeUri = Uri.parse(uri)
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(
             treeUri, DocumentsContract.getTreeDocumentId(treeUri))
         val cursor = contentResolver.query(
             children, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
             null, null, null)
-            ?: throw IllegalStateException("Could not read the backup folder")
+            ?: throw IllegalStateException("Could not read the backup folder.")
         return cursor.use { c ->
             buildList { while (c.moveToNext()) c.getString(0)?.let(::add) }
         }
@@ -243,7 +243,7 @@ class MainActivity : FlutterActivity() {
 
     private fun startPicker(intent: Intent, code: Int, result: MethodChannel.Result) {
         if (pending != null) {
-            result.error("busy", "A picker is already open", null)
+            result.error("busy", "A file picker is already open.", null)
             return
         }
         pending = result
@@ -251,7 +251,7 @@ class MainActivity : FlutterActivity() {
             startActivityForResult(intent, code)
         } catch (e: Exception) {
             pending = null
-            result.error("picker", e.message ?: "No file picker available", null)
+            result.error("picker", e.message ?: "No file picker available.", null)
         }
     }
 
@@ -271,7 +271,7 @@ class MainActivity : FlutterActivity() {
         if (requestCode == REQ_SAVE) {
             background(result) {
                 contentResolver.openOutputStream(uri, "wt").use { out ->
-                    (out ?: throw IllegalStateException("Could not open file")).write(bytes!!)
+                    (out ?: throw IllegalStateException("Could not save the file.")).write(bytes!!)
                 }
                 uri.toString()
             }
@@ -285,12 +285,12 @@ class MainActivity : FlutterActivity() {
                 )
                 result.success(uri.toString())
             } catch (e: Exception) {
-                result.error("permission", e.message ?: "Could not keep access to folder", null)
+                result.error("permission", e.message ?: "Could not keep access to the folder.", null)
             }
         } else {
             background(result) {
                 contentResolver.openInputStream(uri).use { input ->
-                    (input ?: throw IllegalStateException("Could not open file")).readBytes()
+                    (input ?: throw IllegalStateException("Could not open the file.")).readBytes()
                 }
             }
         }
@@ -300,7 +300,7 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "upasthiti/storage"
         private const val OCTET = "application/octet-stream"
         private val OWN_OLD =
-            Regex("""^(upasthiti-backup-\d{4}-\d{2}-\d{2}\.json)\.(\d+)\.old$""")
+            Regex("""^(upasthiti-backup\.json)\.(\d+)\.old$""")
         private val STAMP_SUFFIX = Regex("""^\d+\.(tmp|old)$""")
         private const val NO_RENAME =
             "This folder doesn't support safe backups. Choose another folder."

@@ -19,7 +19,7 @@ class Repository extends ChangeNotifier {
 
   static const int schemaVersion = 1;
   static const String _orderStudents =
-      'roll IS NULL, roll, name COLLATE NOCASE, id';
+      'roll, name COLLATE NOCASE, id';
 
   /// Opens (creating if needed) the database at [path].
   /// Pass [factory] in tests (sqflite_common_ffi); the app uses the default.
@@ -102,11 +102,18 @@ class Repository extends ChangeNotifier {
     return {for (final r in rows) (r['name'] as String).toLowerCase()};
   }
 
+  /// Longest class name allowed (keeps names short on screen and in
+  /// Excel file names).
+  static const int maxClassName = 20;
+
   /// The problem with [name] as a current class's name, or null if fine.
   static String? classNameProblem(String name, Set<String> inUse) {
     final n = _clean(name);
     if (n.isEmpty) return 'Class name is required.';
-    if (inUse.contains(n.toLowerCase())) return 'A class with this name exists.';
+    if (n.runes.length > maxClassName) {
+      return 'Class name can be at most $maxClassName characters.';
+    }
+    if (inUse.contains(n.toLowerCase())) return 'A class with this name already exists.';
     return null;
   }
 
@@ -137,18 +144,20 @@ class Repository extends ChangeNotifier {
   }
 
   /// Restoring (archived = false) fails with a [FormatException] if a
-  /// current class already has the same name.
-  Future<void> setClassArchived(int id, bool archived) async {
+  /// current class already has the same name. Pass [newName] to restore the
+  /// class under a different name (checked the same way).
+  Future<void> setClassArchived(int id, bool archived,
+      {String? newName}) async {
     await _db.transaction((txn) async {
       if (!archived) {
         final rows = await txn.query('classes',
             columns: ['name'], where: 'id = ?', whereArgs: [id]);
         if (rows.isEmpty) return;
-        final name = rows.first['name'] as String;
-        if ((await _classNamesInUse(txn, exceptId: id))
-            .contains(name.toLowerCase())) {
-          throw const FormatException(
-              'A current class has the same name. Rename it first.');
+        await _checkClassName(txn, newName ?? rows.first['name'] as String,
+            exceptId: id);
+        if (newName != null) {
+          await txn.update('classes', {'name': _clean(newName)},
+              where: 'id = ?', whereArgs: [id]);
         }
       }
       await txn.update('classes', {'archived': archived ? 1 : 0},
@@ -185,7 +194,7 @@ class Repository extends ChangeNotifier {
     final rows = await db.query(
       'students',
       columns: ['roll', 'name'],
-      where: 'class_id = ? AND archived = 0 AND roll IS NOT NULL AND id != ?',
+      where: 'class_id = ? AND archived = 0 AND id != ?',
       whereArgs: [classId, exceptId ?? -1],
     );
     return {for (final r in rows) r['roll'] as int: r['name'] as String};
@@ -273,8 +282,9 @@ class Repository extends ChangeNotifier {
 
   /// Archiving hides a student from daily marking but keeps their history.
   /// Restoring (archived = false) fails with [RollNumberException] if the
-  /// student's roll number has meanwhile been given to someone else.
-  Future<void> setStudentArchived(int id, bool archived) async {
+  /// student's roll number has meanwhile been given to someone else. Pass
+  /// [newRoll] to restore the student with a different roll number.
+  Future<void> setStudentArchived(int id, bool archived, {int? newRoll}) async {
     await _db.transaction((txn) async {
       if (!archived) {
         final rows = await txn.query('students',
@@ -282,11 +292,12 @@ class Repository extends ChangeNotifier {
         if (rows.isEmpty) return;
         final r = rows.first;
         final taken = await _rollsInUse(txn, r['class_id'] as int, exceptId: id);
-        final roll = r['roll'] as int?;
-        final holder = taken[roll];
-        if (holder != null) {
-          throw RollNumberException(
-              "Roll $roll is now $holder's. Change $holder's roll first.");
+        if (rollProblem(newRoll ?? r['roll'] as int, taken) case final p?) {
+          throw RollNumberException(p);
+        }
+        if (newRoll != null) {
+          await txn.update('students', {'roll': newRoll},
+              where: 'id = ?', whereArgs: [id]);
         }
       }
       await txn.update('students', {'archived': archived ? 1 : 0},
@@ -489,7 +500,9 @@ class Repository extends ChangeNotifier {
     final currentNames = <String>{};
     for (final c in classes) {
       final name = c['name'];
-      if (name is! String || _clean(name).isEmpty) {
+      if (name is! String ||
+          _clean(name).isEmpty ||
+          _clean(name).runes.length > maxClassName) {
         throw const FormatException('It has invalid class names.');
       }
       if (!_isFlag(c['archived'])) {
@@ -533,7 +546,7 @@ class Repository extends ChangeNotifier {
           'id': s['id'] as int,
           'class_id': s['class_id'] as int,
           'name': _clean(s['name'] as String),
-          'roll': s['roll'] as int?,
+          'roll': s['roll'] as int,
           'archived': (s['archived'] as int?) ?? 0,
         });
       }
@@ -584,9 +597,9 @@ class Repository extends ChangeNotifier {
 
   static List<Map<String, Object?>> _rows(Map<String, Object?> data, String k) {
     final v = data[k];
-    if (v is! List) throw FormatException('Backup is missing "$k".');
+    if (v is! List) throw const FormatException('It has invalid data.');
     return v.map((e) {
-      if (e is! Map) throw FormatException('Backup has a bad "$k" entry.');
+      if (e is! Map) throw const FormatException('It has invalid data.');
       return e.cast<String, Object?>();
     }).toList();
   }
@@ -605,7 +618,7 @@ class Repository extends ChangeNotifier {
         id: r['id'] as int,
         classId: r['class_id'] as int,
         name: r['name'] as String,
-        roll: r['roll'] as int?,
+        roll: r['roll'] as int,
         archived: (r['archived'] as int) == 1,
       );
 }

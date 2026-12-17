@@ -28,8 +28,8 @@ class _SetupScreenState extends State<SetupScreen> {
     });
     try {
       final picked = await widget.backup.chooseFolder(
-        onBackupFound: (found) =>
-            offerFoundBackup(context, widget.backup, found),
+        onBackupFound: (found, app) =>
+            askFolderBackup(context, found, app),
       );
       if (!mounted) return;
       if (picked && widget.backup.status.value.needsFolder) {
@@ -37,7 +37,12 @@ class _SetupScreenState extends State<SetupScreen> {
             'Upasthiti cannot save files in that folder. Please choose another one.');
       }
     } catch (e) {
-      if (mounted) setState(() => _error = 'Could not use that folder. ${errorText(e)}');
+      if (mounted) {
+        // A refused restore is about the backup, not the folder.
+        setState(() => _error = e is FormatException
+            ? e.message
+            : 'Could not use that folder. ${errorText(e)}');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -67,7 +72,7 @@ class _SetupScreenState extends State<SetupScreen> {
               Text(
                 lost
                     ? 'The backup folder was deleted or the app lost access to it. '
-                        'Your attendance is safe on this phone. Choose a backup '
+                        'Your attendance is safe in the app. Choose a backup '
                         'folder again to continue.'
                     : 'First, choose a folder where Upasthiti keeps automatic '
                         'backups of your attendance. Excel files you download '

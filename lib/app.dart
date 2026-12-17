@@ -50,7 +50,8 @@ class _UpasthitiAppState extends State<UpasthitiApp> {
   @override
   void initState() {
     super.initState();
-    // Don't let a pending automatic backup wait if the app is leaving.
+    // Backups are written when the app leaves the screen (if anything
+    // changed): home button, switching apps, locking the phone.
     _lifecycle = AppLifecycleListener(
       onPause: widget.backup.flush,
       onHide: widget.backup.flush,

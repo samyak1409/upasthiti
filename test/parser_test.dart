@@ -17,6 +17,14 @@ void main() {
     expect(nameProblem('1. Aditi'), "A name can't start with a number.");
     expect(nameProblem('3D Kumar'), "A name can't start with a number.");
     expect(nameProblem('  '), 'Name is required.');
+    expect(nameProblem('Aishwarya Rajeshkumar Venkataraman'), isNull); // 34
+    expect(nameProblem('a' * 40), isNull);
+    expect(nameProblem('a' * 41), 'Name can be at most 40 characters.');
+    expect(nameProblem('  ${'a' * 20}    ${'b' * 19}  '), isNull); // spaces tidied
+    expect(nameProblems(['Aditi', 'x' * 41, '2 B']), [
+      'Line 2 is too long (max 40 characters).',
+      'Line 3 starts with a number. Type names only.',
+    ]);
 
     final names = parseStudentNames('Aditi\n2. Diya\nKavya\n4 Meera');
     expect(names, ['Aditi', '2. Diya', 'Kavya', '4 Meera']); // kept as typed

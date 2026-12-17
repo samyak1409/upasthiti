@@ -25,6 +25,18 @@ String? rollProblem(int? roll, Map<int, String> taken) {
   return null;
 }
 
+/// A free roll number to suggest: the one after the highest taken, or the
+/// lowest free one if that would pass [maxRollNumber]. Null if all are taken.
+int? nextFreeRoll(Map<int, String> taken) {
+  final next =
+      taken.isEmpty ? 1 : taken.keys.reduce((a, b) => a > b ? a : b) + 1;
+  if (next <= maxRollNumber) return next;
+  for (var r = 1; r <= maxRollNumber; r++) {
+    if (!taken.containsKey(r)) return r;
+  }
+  return null;
+}
+
 /// Problems with giving these students these roll numbers (empty = fine).
 List<String> rollProblems(List<int?> rolls, Map<int, String> taken) {
   final problems = <String>[];

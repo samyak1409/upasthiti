@@ -97,11 +97,11 @@ class _CraftedByState extends State<CraftedBy> {
     final scope = AppScope.of(context);
     // Never before a working backup folder is chosen (e.g. on the setup
     // screen): the app would then have data, skip offering the folder's real
-    // backup, and its automatic backup would overwrite that day's real file.
+    // backup, and its automatic backup would overwrite the real file.
     final status = scope.backup.status.value;
     if (status.needsFolder) return;
     // Nor into a folder holding ANY backup file, readable or not (or one
-    // that can't be listed): sample data would replace that day's file.
+    // that can't be listed): sample data would replace that file.
     if (await scope.backup.hasBackupFiles(status.folderUri!)) return;
     if (!mounted) return;
     final centerY = _markCenterY;
