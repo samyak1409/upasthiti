@@ -41,7 +41,7 @@ Short version: [DEMO-QUICK.md](DEMO-QUICK.md).
 1. **Home → Export icon** (top right).
 2. **Session (from 1 Jul)** → period set. Under Classes, tick **11-A Maths** only.
    → Point out "Excel options" (low attendance in red, daily totals, clearer grid, summary sheet), all on.
-3. **Download Excel** → "Saved to Upasthiti Demo as Attendance 11-A Maths … (#…).xlsx" → **Open**.
+3. **Download Excel** → "Saved to Upasthiti Demo as Upasthiti 11-A Maths … (#…).xlsx" → **Open**.
    → In Excel / Sheets: one row per student, P/A per day, totals, % and below-75% names in red.
 4. Back in the app, tick all four classes → **Share** → the file goes to WhatsApp, Gmail, etc. (4 sheets + a summary sheet).
 

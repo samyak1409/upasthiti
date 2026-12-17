@@ -6,8 +6,12 @@ import 'package:intl/intl.dart';
 import '../data/dates.dart';
 import '../data/repository.dart';
 
-/// Attendance below this percentage counts as low (the usual school rule).
-const double lowAttendancePercent = 75;
+/// Default low-attendance limit (the usual school rule). Changeable in
+/// the Excel options.
+const int defaultLowPercent = 75;
+
+/// The limits offered in the Excel options.
+const List<int> lowPercentChoices = [50, 55, 60, 65, 70, 75];
 
 /// Optional parts of the Excel file. All on by default.
 class ExcelOptions {
@@ -16,9 +20,14 @@ class ExcelOptions {
     this.dailyTotals = true,
     this.clearerGrid = true,
     this.summarySheet = true,
+    this.lowPercent = defaultLowPercent,
   });
 
-  /// Students below [lowAttendancePercent] get their name and % in red.
+  /// Attendance below this percentage counts as low (red names, the
+  /// summary's "Below" column).
+  final int lowPercent;
+
+  /// Students below [lowPercent] get their name and % in red.
   final bool lowInRed;
 
   /// Rows at the bottom with Present / Absent / % present for each day.
@@ -37,7 +46,7 @@ class ExcelOptions {
 ///
 ///   Title  : "11-A Maths — 1 Dec 2026 to 16 Dec 2026"
 ///   Legend : "P = Present, A = Absent · Red: below 75%"   (clearer grid)
-///   Header : Roll | Name | 1 Dec | 2 Dec | ... | Present | Absent | Days | %
+///   Header : Roll | Name | 1 Dec | 2 Dec | ... | Total | Present | Absent | %
 ///   Weekday:             | Tue   | Wed   | ...                (clearer grid)
 ///   Rows   : one per student, cells "P" / "A" / blank (not marked)
 ///   Totals : Present / Absent / % present per day             (daily totals)
@@ -81,8 +90,8 @@ class _ClassTotals {
   final int students, days, present, absent, low;
 }
 
-bool _isLow(int p, int a) =>
-    p + a > 0 && 100 * p / (p + a) < lowAttendancePercent;
+bool _isLow(int p, int a, int limit) =>
+    p + a > 0 && 100 * p / (p + a) < limit;
 
 class _Styles {
   _Styles(this.grid);
@@ -170,7 +179,7 @@ _ClassTotals _writeClassSheet(Sheet sheet, ClassReport r, DateTime from,
     sheet.merge(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 0),
         CellIndex.indexByColumnRow(columnIndex: lastCol, rowIndex: 0));
     put(0, 1, TextCellValue(
-        'P = Present, A = Absent${o.lowInRed ? ' · Red: below ${lowAttendancePercent.round()}%' : ''}'),
+        'P = Present, A = Absent${o.lowInRed ? ' · Red: below ${o.lowPercent}%' : ''}'),
         st.legend);
   }
 
@@ -184,9 +193,9 @@ _ClassTotals _writeClassSheet(Sheet sheet, ClassReport r, DateTime from,
         TextCellValue(from.year == to.year ? shortDay(day) : shortDayYear(day)),
         st.header);
   }
-  put(totalsCol, headerRow, TextCellValue('Present'), st.header);
-  put(totalsCol + 1, headerRow, TextCellValue('Absent'), st.header);
-  put(totalsCol + 2, headerRow, TextCellValue('Days'), st.header);
+  put(totalsCol, headerRow, TextCellValue('Total'), st.header);
+  put(totalsCol + 1, headerRow, TextCellValue('Present'), st.header);
+  put(totalsCol + 2, headerRow, TextCellValue('Absent'), st.header);
   put(totalsCol + 3, headerRow, TextCellValue('%'), st.header);
 
   var row = headerRow + 1;
@@ -223,16 +232,16 @@ _ClassTotals _writeClassSheet(Sheet sheet, ClassReport r, DateTime from,
         put(2 + j, row, null, st.center); // keeps the grid's borders
       }
     }
-    final isLow = o.lowInRed && _isLow(p, a);
-    if (_isLow(p, a)) low++;
+    final isLow = o.lowInRed && _isLow(p, a, o.lowPercent);
+    if (_isLow(p, a, o.lowPercent)) low++;
     sumP += p;
     sumA += a;
     put(0, row, IntCellValue(s.roll), st.center);
-    put(1, row, TextCellValue(s.archived ? '${s.name} (left)' : s.name),
+    put(1, row, TextCellValue(s.archived ? '${s.name} (Left)' : s.name),
         isLow ? st.nameLow : st.name);
-    put(totalsCol, row, IntCellValue(p), st.center);
-    put(totalsCol + 1, row, IntCellValue(a), st.center);
-    put(totalsCol + 2, row, IntCellValue(p + a), st.center);
+    put(totalsCol, row, IntCellValue(p + a), st.center);
+    put(totalsCol + 1, row, IntCellValue(p), st.center);
+    put(totalsCol + 2, row, IntCellValue(a), st.center);
     put(totalsCol + 3, row, p + a == 0 ? null : st.percentValue(p, p + a),
         isLow ? st.pctLow : st.pct);
     row++;
@@ -294,7 +303,7 @@ void _writeSummary(Sheet sheet, List<ClassReport> reports,
     'Students',
     'Days taken',
     'Overall %',
-    'Below ${lowAttendancePercent.round()}%',
+    'Below ${o.lowPercent}%',
   ];
   for (var c = 0; c < headers.length; c++) {
     put(c, 2, TextCellValue(headers[c]), c == 0 ? st.headerLeft : st.header);
@@ -302,7 +311,7 @@ void _writeSummary(Sheet sheet, List<ClassReport> reports,
   for (var i = 0; i < reports.length; i++) {
     final t = totals[i];
     final row = 3 + i;
-    final isLow = o.lowInRed && _isLow(t.present, t.absent);
+    final isLow = o.lowInRed && _isLow(t.present, t.absent, o.lowPercent);
     put(0, row, TextCellValue(reports[i].className),
         isLow ? st.nameLow : st.name);
     put(1, row, IntCellValue(t.students), st.center);
@@ -353,8 +362,8 @@ String _cut(String s, int max) {
 }
 
 /// File name, e.g.
-///   one class:   "Attendance 11-A Maths 2026-12-01 to 2026-12-16 (#4).xlsx"
-///   several:     "Attendance 3 classes 2026-12-01 to 2026-12-16 (#2,4,7).xlsx"
+///   one class:   "Upasthiti 11-A Maths 2026-12-01 to 2026-12-16 (#4).xlsx"
+///   several:     "Upasthiti 3 Classes 2026-12-01 to 2026-12-16 (#2,4,7).xlsx"
 ///
 /// The `(#…)` code is the selected classes' IDs, so re-exporting the same
 /// selection and dates replaces the older file, while a different selection
@@ -368,10 +377,21 @@ String exportFileName(DateTime from, DateTime to,
     who = '${c.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '-').trim()}'
         '${c.archived ? ' (Archived)' : ''}';
   } else {
-    who = '${classes.length} classes';
+    who = '${classes.length} Classes';
   }
-  return 'Attendance $who ${dayKey(from)} to ${dayKey(to)} '
+  return 'Upasthiti $who ${dayKey(from)} to ${dayKey(to)} '
       '(#${selectionCode([for (final c in classes) c.id])}).xlsx';
+}
+
+/// Email subject when sharing, e.g.
+///   "Attendance: 11-A Maths, 1 Dec 2026 to 16 Dec 2026"
+///   "Attendance: 3 Classes, 1 Dec 2026 to 16 Dec 2026"
+String exportSubject(DateTime from, DateTime to,
+    List<({int id, String name, bool archived})> classes) {
+  final who = classes.length == 1
+      ? '${classes.single.name}${classes.single.archived ? ' (Archived)' : ''}'
+      : '${classes.length} Classes';
+  return 'Attendance: $who, ${mediumDay(from)} to ${mediumDay(to)}';
 }
 
 /// Code for a set of class IDs: the sorted IDs ("4", "2,4,7"). Only if that

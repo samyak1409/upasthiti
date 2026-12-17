@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -32,6 +33,10 @@ class _ExportScreenState extends State<ExportScreen> {
   final Set<int> _selected = {};
   bool _busy = false;
 
+  /// The limit pill, measured so its menu can be exactly as wide.
+  final _pillKey = GlobalKey();
+  double _pillWidth = 0;
+
   /// Skip the "Save as" screen and save straight into the backup folder.
   /// Remembered between exports.
   bool _direct = true;
@@ -45,6 +50,16 @@ class _ExportScreenState extends State<ExportScreen> {
   static const _kTotals = 'excel_daily_totals';
   static const _kGrid = 'excel_clearer_grid';
   static const _kSummary = 'excel_summary_sheet';
+  static const _kLowPercent = 'excel_low_percent';
+
+  /// Month the school session starts (1st of it), for the "Session" pick.
+  /// July by default; remembered.
+  int _sessionMonth = 7;
+
+  /// The Period was set by tapping the Session chip (and not changed since),
+  /// so changing the session month should move it too.
+  bool _sessionPicked = false;
+  static const _kSessionMonth = 'session_start_month';
 
   @override
   void didChangeDependencies() {
@@ -63,9 +78,13 @@ class _ExportScreenState extends State<ExportScreen> {
       dailyTotals: await repo.getMeta(_kTotals) != '0',
       clearerGrid: await repo.getMeta(_kGrid) != '0',
       summarySheet: await repo.getMeta(_kSummary) != '0',
+      lowPercent: _validPercent(await repo.getMeta(_kLowPercent)) ??
+          defaultLowPercent,
     );
+    final month = int.tryParse(await repo.getMeta(_kSessionMonth) ?? '');
     if (!mounted) return;
     setState(() {
+      if (month != null && month >= 1 && month <= 12) _sessionMonth = month;
       _direct = direct;
       _opts = opts;
       _classes = [...active, ...archived];
@@ -82,13 +101,18 @@ class _ExportScreenState extends State<ExportScreen> {
       helpText: 'Choose the dates to export',
     );
     if (r != null) {
-      setState(() => _range = DateTimeRange(
-          start: dateOnly(r.start), end: dateOnly(r.end)));
+      setState(() {
+        _range = DateTimeRange(start: dateOnly(r.start), end: dateOnly(r.end));
+        _sessionPicked = false;
+      });
     }
   }
 
-  void _quick(DateTime start, DateTime end) =>
-      setState(() => _range = DateTimeRange(start: start, end: end));
+  void _quick(DateTime start, DateTime end, {bool session = false}) =>
+      setState(() {
+        _range = DateTimeRange(start: start, end: end);
+        _sessionPicked = session;
+      });
 
   /// Everything an export needs, fixed at the moment of the tap, so
   /// changing the selection during a slow export can't mix two requests.
@@ -107,12 +131,13 @@ class _ExportScreenState extends State<ExportScreen> {
     return buildWorkbook(reports, req.from, req.to, options: req.options);
   }
 
-  String _fileName(
-          _Request req) =>
-      exportFileName(req.from, req.to, [
+  List<({int id, String name, bool archived})> _named(_Request req) => [
         for (final c in req.classes)
           (id: c.id, name: c.name, archived: c.archived),
-      ]);
+      ];
+
+  String _fileName(_Request req) =>
+      exportFileName(req.from, req.to, _named(req));
 
   Future<void> _run(Future<void> Function() work) async {
     if (_busy || _selected.isEmpty) return;
@@ -157,7 +182,7 @@ class _ExportScreenState extends State<ExportScreen> {
         await file.writeAsBytes(bytes, flush: true);
         await SharePlus.instance.share(ShareParams(
           files: [XFile(file.path, mimeType: _xlsxMime)],
-          subject: 'Attendance ${mediumDay(req.from)} to ${mediumDay(req.to)}',
+          subject: exportSubject(req.from, req.to, _named(req)),
         ));
       });
 
@@ -196,6 +221,41 @@ class _ExportScreenState extends State<ExportScreen> {
   Future<void> _setOption(String key, bool v, ExcelOptions next) async {
     setState(() => _opts = next);
     await AppScope.of(context).repo.setMeta(key, v ? '1' : '0');
+  }
+
+  Future<void> _setLowPercent(int v) async {
+    setState(() => _opts = _with(lowPercent: v));
+    await AppScope.of(context).repo.setMeta(_kLowPercent, '$v');
+  }
+
+  Future<void> _changeSessionMonth() async {
+    final picked = await showDialog<int>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Session starts on'),
+        children: [
+          for (var m = 1; m <= 12; m++)
+            ListTile(
+              title: Text('1 ${_monthName(m)}'),
+              selected: m == _sessionMonth,
+              trailing: m == _sessionMonth ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(context, m),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final repo = AppScope.of(context).repo;
+    final now = today();
+    // Only if the Session chip set the Period: dates chosen any other way
+    // are left alone, even if they happen to match the session.
+    setState(() {
+      _sessionMonth = picked;
+      if (_sessionPicked) {
+        _range = DateTimeRange(start: sessionStart(now, picked), end: now);
+      }
+    });
+    await repo.setMeta(_kSessionMonth, '$picked');
   }
 
   Future<void> _setDirect(bool v) async {
@@ -244,11 +304,14 @@ class _ExportScreenState extends State<ExportScreen> {
                           DateTime(now.year, now.month - 1, 1),
                           DateTime(now.year, now.month, 0)),
                     ),
-                    ActionChip(
-                      label: const Text('Session (from 1 Jul)'),
-                      onPressed: () => _quick(
-                          DateTime(now.month >= 7 ? now.year : now.year - 1, 7, 1),
-                          now),
+                    // Tap: pick the session. Pencil: change its start month.
+                    InputChip(
+                      label: Text('Session (from 1 ${_monthName(_sessionMonth)})'),
+                      onPressed: () =>
+                          _quick(sessionStart(now, _sessionMonth), now, session: true),
+                      deleteIcon: const Icon(Icons.edit_outlined, size: 18),
+                      deleteButtonTooltipMessage: 'Change session start',
+                      onDeleted: _changeSessionMonth,
                     ),
                   ],
                 ),
@@ -290,9 +353,97 @@ class _ExportScreenState extends State<ExportScreen> {
                     subtitle: Text(_optionsSummary()),
                     shape: const Border(),
                     children: [
+                      ListTile(
+                        dense: true,
+                        title: const Text('Low attendance limit'),
+                        subtitle: const Text('Below this counts as low'),
+                        // A small outlined pill; tapping it opens a rounded
+                        // menu just below it, exactly as wide as the pill,
+                        // with a tick after the current value.
+                        trailing: MenuAnchor(
+                          alignmentOffset: const Offset(0, 4),
+                          style: MenuStyle(
+                            backgroundColor: WidgetStatePropertyAll(
+                                t.colorScheme.surfaceContainerHigh),
+                            elevation: const WidgetStatePropertyAll(3),
+                            shape: WidgetStatePropertyAll(
+                                RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12))),
+                            padding: const WidgetStatePropertyAll(
+                                EdgeInsets.symmetric(vertical: 6)),
+                            // As wide as the pill; wider only if a large
+                            // phone font needs it (never cut off).
+                            minimumSize:
+                                WidgetStatePropertyAll(Size(_pillWidth, 0)),
+                          ),
+                          menuChildren: [
+                            for (final p in lowPercentChoices)
+                              MenuItemButton(
+                                onPressed: () => _setLowPercent(p),
+                                style: const ButtonStyle(
+                                  padding: WidgetStatePropertyAll(
+                                      EdgeInsets.symmetric(horizontal: 10)),
+                                  minimumSize:
+                                      WidgetStatePropertyAll(Size(0, 44)),
+                                ),
+                                // Value, then a tick on the current one; kept
+                                // narrow enough to fit the pill's width.
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text('$p%',
+                                        style: p == _opts.lowPercent
+                                            ? TextStyle(
+                                                color: t.colorScheme.primary,
+                                                fontWeight: FontWeight.w600)
+                                            : null),
+                                    const SizedBox(width: 4),
+                                    SizedBox(
+                                      width: 18,
+                                      child: p == _opts.lowPercent
+                                          ? Icon(Icons.check,
+                                              size: 18,
+                                              color: t.colorScheme.primary)
+                                          : null,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                          builder: (context, menu, _) => InkWell(
+                            key: _pillKey,
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () {
+                              if (menu.isOpen) return menu.close();
+                              final box = _pillKey.currentContext
+                                  ?.findRenderObject() as RenderBox?;
+                              if (box != null) {
+                                setState(() => _pillWidth = box.size.width);
+                              }
+                              menu.open();
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+                              decoration: BoxDecoration(
+                                border: Border.all(
+                                    color: t.colorScheme.outlineVariant),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text('${_opts.lowPercent}%',
+                                      style: t.textTheme.titleSmall),
+                                  const Icon(Icons.arrow_drop_down),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                       _optionTile(
                         'Low attendance in red',
-                        'Below ${lowAttendancePercent.round()}%: name and % in red',
+                        'Below ${_opts.lowPercent}%: name and % in red',
                         _opts.lowInRed,
                         (v) => _setOption(_kLowRed, v, _with(lowInRed: v)),
                       ),
@@ -374,6 +525,14 @@ int _dayCount(DateTimeRange r) =>
         .inDays +
     1;
 
+/// A stored limit if it is one of [lowPercentChoices], else null.
+int? _validPercent(String? text) {
+  final v = int.tryParse(text?.trim() ?? '');
+  return lowPercentChoices.contains(v) ? v : null;
+}
+
+String _monthName(int m) => DateFormat('MMM').format(DateTime(2000, m));
+
 typedef _Request = ({
   List<SchoolClass> classes,
   DateTime from,
@@ -387,12 +546,14 @@ extension on _ExportScreenState {
     bool? dailyTotals,
     bool? clearerGrid,
     bool? summarySheet,
+    int? lowPercent,
   }) =>
       ExcelOptions(
         lowInRed: lowInRed ?? _opts.lowInRed,
         dailyTotals: dailyTotals ?? _opts.dailyTotals,
         clearerGrid: clearerGrid ?? _opts.clearerGrid,
         summarySheet: summarySheet ?? _opts.summarySheet,
+        lowPercent: lowPercent ?? _opts.lowPercent,
       );
 
   String _optionsSummary() {

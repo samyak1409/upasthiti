@@ -171,6 +171,38 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     _write(() => _repo.setMarks(key, after));
   }
 
+  /// Removes every mark for this day, after asking: unlike the other two
+  /// bulk buttons, this can wipe a whole day's attendance.
+  Future<void> _clearAll() async {
+    if (_marks.isEmpty) return;
+    final key = dayKey(_date);
+    final p = _marks.values.where((v) => v).length;
+    final a = _marks.length - p;
+    final parts = [
+      if (p > 0) '$p present',
+      if (a > 0) '$a absent',
+    ].join(' and ');
+    final ok = await confirm(
+      context,
+      title: 'Clear all marks?',
+      message: '$parts ${_marks.length == 1 ? 'mark' : 'marks'} for this day '
+          '${_marks.length == 1 ? 'will be' : 'will all be'} removed.',
+      action: 'Clear all',
+      destructive: true,
+    );
+    if (!ok || !mounted || dayKey(_date) != key) return;
+    final cleared = {for (final id in _marks.keys) id: null};
+    // Removed students were shown only because they had a mark on this day,
+    // so they go too, at once (as on reopening the day): "All present" can
+    // never mark them again. The reload then confirms what is stored.
+    setState(() {
+      _marks = {};
+      _students = _students.where((s) => !s.archived).toList();
+    });
+    _write(() => _repo.setMarks(key, cleared));
+    _load();
+  }
+
   void _goTo(DateTime d) {
     final day = dateOnly(d);
     if (day.isAfter(today()) || day.isBefore(firstDay)) return;
@@ -206,6 +238,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     final present = _marks.values.where((v) => v).length;
     final absent = _marks.values.where((v) => !v).length;
     final unmarked = _students.where((s) => !_marks.containsKey(s.id)).length;
+    // Also true with no students, which disables both buttons.
+    final allPresent = _students.every((s) => _marks[s.id] == true);
+    final allAbsent = _students.every((s) => _marks[s.id] == false);
 
     return Scaffold(
       // Maker's mark, pinned at the foot of every full screen.
@@ -261,40 +296,65 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
           // Bulk buttons + counts
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: FilledButton.tonal(
-                    style: FilledButton.styleFrom(
-                      foregroundColor: presentColor,
-                      backgroundColor: presentColor.withValues(alpha: 0.14),
-                      minimumSize: const Size.fromHeight(48),
+            child: _SameSize(
+              labels: const ['All present', 'All absent', 'Clear'],
+              builder: (fit) => Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        foregroundColor: presentColor,
+                        backgroundColor: presentColor.withValues(alpha: 0.14),
+                        // Dimmed: only the text and icon fade, as on Clear.
+                        disabledForegroundColor: presentColor.withValues(alpha: 0.38),
+                        disabledBackgroundColor: presentColor.withValues(alpha: 0.14),
+                        minimumSize: const Size.fromHeight(48),
+                      ),
+                      // Dimmed when everyone is already present (it would do
+                      // nothing), and while a day is loading (the list would
+                      // still be the previous day's).
+                      onPressed: _loading || allPresent
+                          ? null
+                          : () => _setAll(true),
+                      child: fit(const Icon(Icons.done_all), 'All present'),
                     ),
-                    // Not while a day is loading: the list would still be
-                    // the previous day's.
-                    onPressed: _loading || _students.isEmpty
-                        ? null
-                        : () => _setAll(true),
-                    child: const _FitRow(
-                        icon: Icon(Icons.done_all), text: Text('All present')),
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: FilledButton.tonal(
-                    style: FilledButton.styleFrom(
-                      foregroundColor: absentColor,
-                      backgroundColor: absentColor.withValues(alpha: 0.14),
-                      minimumSize: const Size.fromHeight(48),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        foregroundColor: absentColor,
+                        backgroundColor: absentColor.withValues(alpha: 0.14),
+                        // Dimmed: only the text and icon fade, as on Clear.
+                        disabledForegroundColor: absentColor.withValues(alpha: 0.38),
+                        disabledBackgroundColor: absentColor.withValues(alpha: 0.14),
+                        minimumSize: const Size.fromHeight(48),
+                      ),
+                      onPressed: _loading || allAbsent
+                          ? null
+                          : () => _setAll(false),
+                      child: fit(const Icon(Icons.remove_done), 'All absent'),
                     ),
-                    onPressed: _loading || _students.isEmpty
-                        ? null
-                        : () => _setAll(false),
-                    child: const _FitRow(
-                        icon: Icon(Icons.remove_done), text: Text('All absent')),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        foregroundColor: t.colorScheme.onSurfaceVariant,
+                        backgroundColor: t.colorScheme.surfaceContainerHighest,
+                        disabledForegroundColor:
+                            t.colorScheme.onSurfaceVariant.withValues(alpha: 0.38),
+                        disabledBackgroundColor:
+                            t.colorScheme.surfaceContainerHighest,
+                        minimumSize: const Size.fromHeight(48),
+                      ),
+                      onPressed:
+                          _loading || _marks.isEmpty ? null : _clearAll,
+                      child: fit(const Icon(Icons.clear_all), 'Clear'),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
           Padding(
@@ -421,6 +481,50 @@ class _MarkPill extends StatelessWidget {
           style: TextStyle(
               color: color, fontWeight: FontWeight.w800, fontSize: 16)),
     );
+  }
+}
+
+/// Gives several button labels (icon + text) the same scale: each is laid
+/// out at the width of the widest one and shrunk to fit, so a short label
+/// like "Clear" is never drawn bigger than "All present" beside it.
+class _SameSize extends StatelessWidget {
+  const _SameSize({required this.labels, required this.builder});
+
+  final List<String> labels;
+  final Widget Function(Widget Function(Widget icon, String text) fit) builder;
+
+  static const _iconSize = 18.0, _gap = 8.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.labelLarge;
+    final scaler = MediaQuery.textScalerOf(context);
+    var widest = 0.0;
+    for (final l in labels) {
+      final tp = TextPainter(
+        text: TextSpan(text: l, style: style),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      if (tp.width > widest) widest = tp.width;
+      tp.dispose();
+    }
+    final width = _iconSize + _gap + widest + 1; // +1: rounding slack
+    return builder((icon, text) => FittedBox(
+          fit: BoxFit.scaleDown,
+          child: SizedBox(
+            width: width,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                icon,
+                const SizedBox(width: _gap),
+                Text(text, maxLines: 1, softWrap: false),
+              ],
+            ),
+          ),
+        ));
   }
 }
 

@@ -19,7 +19,7 @@ import 'repository.dart';
 /// - Mostly regular students (about 85–98% present) and 2–3 per class who
 ///   attend rarely (55–72%), so the "below 75%" red highlighting shows.
 /// - One student in 11-A who left mid-month: removed, with their earlier
-///   attendance kept (shows as "(left)" in Excel).
+///   attendance kept (shows as "(Left)" in Excel).
 /// - One archived class with attendance for the older half of the period.
 Map<String, Object?> buildSampleData({required DateTime today, Random? random}) {
   final rng = random ?? Random();
@@ -80,7 +80,7 @@ Map<String, Object?> buildSampleData({required DateTime today, Random? random}) 
   addClass('11-B Maths');
   addClass('12-A Maths');
   addClass('12-B Maths');
-  addClass('12-C Maths (old)', archived: true, lastDays: schoolDays.length ~/ 2);
+  addClass('12-C Maths (Old)', archived: true, lastDays: schoolDays.length ~/ 2);
 
   return {'classes': classes, 'students': students, 'attendance': attendance};
 }

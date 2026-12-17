@@ -48,3 +48,8 @@ String mediumDay(DateTime d) => DateFormat('d MMM yyyy').format(d);
 
 /// "16 Dec '26"
 String shortDayYear(DateTime d) => DateFormat("d MMM ''yy").format(d);
+
+/// First day of the school session containing [now], for a session that
+/// starts on the 1st of [startMonth] (1 = January … 12 = December).
+DateTime sessionStart(DateTime now, int startMonth) =>
+    DateTime(now.month >= startMonth ? now.year : now.year - 1, startMonth, 1);

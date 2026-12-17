@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:excel/excel.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:upasthiti/data/dates.dart';
 import 'package:upasthiti/data/repository.dart';
 import 'package:upasthiti/services/excel_export.dart';
 
@@ -49,15 +50,15 @@ void main() {
     expect(cell(s, 0, 0), '11-A Maths — 1 Dec 2026 to 31 Dec 2026');
     expect(cell(s, 0, 1), 'P = Present, A = Absent · Red: below 75%');
     expect([for (var c = 0; c < 9; c++) cell(s, c, 2)],
-        ['Roll', 'Name', '1 Dec', '2 Dec', '3 Dec', 'Present', 'Absent', 'Days', '%']);
+        ['Roll', 'Name', '1 Dec', '2 Dec', '3 Dec', 'Total', 'Present', 'Absent', '%']);
     expect([cell(s, 2, 3), cell(s, 3, 3), cell(s, 4, 3)], ['Tue', 'Wed', 'Thu']);
     // Aditi: P P P = 100%; Bela: A P A = 33.3% (low); Charu left: P = 100%
     expect([for (var c = 0; c < 9; c++) cell(s, c, 4)],
-        ['1', 'Aditi', 'P', 'P', 'P', '3', '0', '3', '1']); // 100%
+        ['1', 'Aditi', 'P', 'P', 'P', '3', '3', '0', '1']); // 100%
     expect([for (var c = 0; c < 9; c++) cell(s, c, 5)],
-        ['2', 'Bela', 'A', 'P', 'A', '1', '2', '3', '0.333']);
+        ['2', 'Bela', 'A', 'P', 'A', '3', '1', '2', '0.333']);
     expect([for (var c = 0; c < 9; c++) cell(s, c, 6)],
-        ['3', 'Charu (left)', 'P', null, null, '1', '0', '1', '1']);
+        ['3', 'Charu (Left)', 'P', null, null, '1', '1', '0', '1']);
     // % shown as a percentage, low attendance in red.
     CellStyle? style(int col, int row) => s
         .cell(CellIndex.indexByColumnRow(columnIndex: col, rowIndex: row))
@@ -96,14 +97,39 @@ void main() {
     final s = x.tables['11-A Maths']!;
     expect(cell(s, 0, 1), isNull); // no legend
     expect([for (var c = 0; c < 9; c++) cell(s, c, 3)],
-        ['1', 'Aditi', 'P', 'P', 'P', '3', '0', '3', '100']);
+        ['1', 'Aditi', 'P', 'P', 'P', '3', '3', '0', '100']);
     expect([for (var c = 0; c < 9; c++) cell(s, c, 4)],
-        ['2', 'Bela', 'A', 'P', 'A', '1', '2', '3', '33.3']);
+        ['2', 'Bela', 'A', 'P', 'A', '3', '1', '2', '33.3']);
     final nameStyle = s
         .cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: 4))
         .cellStyle;
     expect(nameStyle?.fontColor.colorHex, isNot('FFC62828')); // not red
     expect(cell(s, 1, 6), isNull); // no totals rows (Charu is row 5)
+  });
+
+  test('session start: this year once the month is reached, else last year',
+      () {
+    expect(sessionStart(DateTime(2026, 12, 18), 7), DateTime(2026, 7, 1));
+    expect(sessionStart(DateTime(2026, 7, 1), 7), DateTime(2026, 7, 1));
+    expect(sessionStart(DateTime(2026, 6, 30), 7), DateTime(2025, 7, 1));
+    expect(sessionStart(DateTime(2026, 3, 5), 4), DateTime(2025, 4, 1));
+    expect(sessionStart(DateTime(2026, 3, 5), 1), DateTime(2026, 1, 1));
+  });
+
+  test('the low-attendance limit can be changed', () async {
+    final (bytes, _, _) =
+        await sampleBook(const ExcelOptions(lowPercent: 30));
+    final x = Excel.decodeBytes(bytes);
+    final s = x.tables['11-A Maths']!;
+    expect(cell(s, 0, 1), 'P = Present, A = Absent · Red: below 30%');
+    // Bela's 33.3% is no longer low.
+    expect(
+        s.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: 5))
+            .cellStyle?.fontColor.colorHex,
+        isNot('FFC62828'));
+    final sum = x.tables['Summary']!;
+    expect(cell(sum, 4, 2), 'Below 30%');
+    expect(cell(sum, 4, 3), '0');
   });
 
   test('summary sheet only when several classes are exported', () async {
@@ -193,13 +219,13 @@ void main() {
         exportFileName(from, to, cs);
 
     expect(f([c(4, '11-A Maths')]),
-        'Attendance 11-A Maths 2026-12-01 to 2026-12-16 (#4).xlsx');
+        'Upasthiti 11-A Maths 2026-12-01 to 2026-12-16 (#4).xlsx');
     expect(f([c(7, '12-B Maths'), c(2, '11-A Maths')]),
-        'Attendance 2 classes 2026-12-01 to 2026-12-16 (#2,7).xlsx');
+        'Upasthiti 2 Classes 2026-12-01 to 2026-12-16 (#2,7).xlsx');
     expect(f([c(4, '11-A Maths', true)]),
-        'Attendance 11-A Maths (Archived) 2026-12-01 to 2026-12-16 (#4).xlsx');
+        'Upasthiti 11-A Maths (Archived) 2026-12-01 to 2026-12-16 (#4).xlsx');
     expect(f([c(3, '12/B: Maths?')]),
-        'Attendance 12-B- Maths- 2026-12-01 to 2026-12-16 (#3).xlsx');
+        'Upasthiti 12-B- Maths- 2026-12-01 to 2026-12-16 (#3).xlsx');
 
     // Never the same name for different selections (renamed / reused names).
     expect(f([c(3, 'X')]), isNot(f([c(8, 'X')])));
@@ -222,6 +248,20 @@ void main() {
     expect(utf8.encode(f(all)).length, lessThan(80));
     // Longest one-class name (20 Devanagari letters) is fine too.
     expect(utf8.encode(f([c(999, 'क' * 20)])).length, lessThan(120));
+  });
+
+  test('share subject: class name or "N Classes", with readable dates', () {
+    final from = DateTime(2026, 12, 1), to = DateTime(2026, 12, 16);
+    expect(exportSubject(from, to, [(id: 4, name: '11-A Maths', archived: false)]),
+        'Attendance: 11-A Maths, 1 Dec 2026 to 16 Dec 2026');
+    expect(exportSubject(from, to, [(id: 4, name: '12/C', archived: true)]),
+        'Attendance: 12/C (Archived), 1 Dec 2026 to 16 Dec 2026');
+    expect(
+        exportSubject(from, to, [
+          (id: 2, name: 'A', archived: false),
+          (id: 7, name: 'B', archived: false),
+        ]),
+        'Attendance: 2 Classes, 1 Dec 2026 to 16 Dec 2026');
   });
 
   test('reports() reads all classes in one go', () async {

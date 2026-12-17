@@ -80,9 +80,49 @@ void main() {
     await settle();
     expect(await tester.runAsync(() => repo.marks(classId, dayKey(today()))),
         {s1: true, s2: true});
+
+    // Everyone present: "All present" is dimmed, "All absent" is not.
+    FilledButton button(String label) => tester.widget<FilledButton>(
+        find.ancestor(of: find.text(label), matching: find.byType(FilledButton)));
+    expect(button('All present').onPressed, isNull);
+    expect(button('All absent').onPressed, isNotNull);
+    // All three labels are drawn at the same size.
+    // getRect includes the shrinking, so this compares the drawn size.
+    final h = tester.getRect(find.text('All present')).height;
+    expect(tester.getRect(find.text('All absent')).height,
+        moreOrLessEquals(h, epsilon: 0.01));
+    expect(tester.getRect(find.text('Clear')).height,
+        moreOrLessEquals(h, epsilon: 0.01));
+
+    // Clear always asks; Cancel keeps the marks, confirming removes them all.
+    await tester.tap(find.text('Clear'));
+    await settle();
+    expect(find.text('Clear all marks?'), findsOneWidget);
+    expect(find.text('2 present marks for this day will all be removed.'),
+        findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await settle();
+    expect(await tester.runAsync(() => repo.marks(classId, dayKey(today()))),
+        {s1: true, s2: true});
+    await tester.tap(find.text('Clear'));
+    await settle();
+    await tester.tap(find.text('Clear all'));
+    await settle();
+    expect(await tester.runAsync(() => repo.marks(classId, dayKey(today()))),
+        isEmpty);
+    final clearBtn = find.ancestor(
+        of: find.text('Clear'), matching: find.byType(FilledButton));
+    expect(tester.widget<FilledButton>(clearBtn).onPressed, isNull);
+
     // Put back the state the rest of this test expects.
     await tester.tap(find.text('Aditi'));
     await settle();
+    await tester.tap(find.text('Aditi'));
+    await settle();
+    await tester.tap(find.text('Bela'));
+    await settle();
+    expect(await tester.runAsync(() => repo.marks(classId, dayKey(today()))),
+        {s1: false, s2: true});
 
     // Students screen (with the labelled "Paste list" action) lays out
     // without overflow on a phone-sized screen.
@@ -293,6 +333,51 @@ void main() {
     await tester.runAsync(repo.close);
   });
 
+  testWidgets('Clear on a day with a removed student hides that student',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2424);
+    tester.view.devicePixelRatio = 2.625;
+    addTearDown(tester.view.reset);
+    late Repository repo;
+    late BackupService backup;
+    late int classId;
+    await tester.runAsync(() async {
+      repo = await openTestRepo();
+      classId = await repo.addClass('11-A Maths');
+      final a = await repo.addStudent(classId, 'Aditi', roll: 1);
+      final gone = await repo.addStudent(classId, 'Charu', roll: 2);
+      await repo.setMarks(dayKey(today()), {a: true, gone: false});
+      await repo.setStudentArchived(gone, true);
+      backup = BackupService(repo: repo, folder: FakeFolder());
+      await backup.init();
+      await backup.chooseFolder();
+    });
+
+    Future<void> settle() async {
+      for (var i = 0; i < 5; i++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)));
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+    }
+
+    await tester.pumpWidget(UpasthitiApp(repo: repo, backup: backup));
+    await settle();
+    await tester.tap(find.text('11-A Maths'));
+    await settle();
+    expect(find.text('Charu'), findsOneWidget); // shown: has a mark today
+    await tester.tap(find.text('Clear'));
+    await settle();
+    expect(find.text('1 present and 1 absent marks for this day will all be '
+        'removed.'), findsOneWidget);
+    await tester.tap(find.text('Clear all'));
+    await settle();
+    expect(find.text('Charu'), findsNothing);
+    expect(find.text('Aditi'), findsOneWidget);
+    expect(await tester.runAsync(() => repo.marks(classId, dayKey(today()))),
+        isEmpty);
+  });
+
   testWidgets('screen left open overnight moves to the new today on resume',
       (tester) async {
     clockNow = () => DateTime(2026, 12, 16, 23, 50);
@@ -380,12 +465,12 @@ void main() {
     await settle();
     // A "Saved" dialog with Close and Open (not a snack bar).
     expect(find.text('Saved'), findsOneWidget);
-    expect(find.textContaining('Saved to Drive as\nAttendance 11-A Maths'),
+    expect(find.textContaining('Saved to Drive as\nUpasthiti 11-A Maths'),
         findsOneWidget);
     expect(find.text('Close'), findsOneWidget);
     await tester.tap(find.text('Open'));
     await settle();
-    expect(folder.opened.single, startsWith('content://file/Attendance 11-A Maths'));
+    expect(folder.opened.single, startsWith('content://file/Upasthiti 11-A Maths'));
     expect(tester.takeException(), isNull);
 
     backup.dispose();
@@ -451,6 +536,9 @@ void main() {
       await tester.tap(find.text('All absent'));
       await visit('Mark all dialog');
       await closeDialog();
+      await tester.tap(find.text('Clear'));
+      await visit('Clear all dialog');
+      await closeDialog();
 
       await tester.tap(find.byTooltip('Students'));
       await visit('Students');
@@ -465,12 +553,44 @@ void main() {
 
       await tester.tap(find.byTooltip('Export to Excel'));
       await visit('Export');
+      // With the session picked, changing its month moves the Period too.
+      await tester.tap(find.text('Session (from 1 Jul)'));
+      await settle();
+      await tester.tap(find.byTooltip('Change session start'));
+      await visit('Session start dialog');
+      await tester.scrollUntilVisible(find.text('1 Apr'), 100,
+          scrollable: find.byType(Scrollable).last);
+      await tester.tap(find.text('1 Apr'));
+      await visit('Session start chosen');
+      expect(find.text('Session (from 1 Apr)'), findsOneWidget);
+      expect(
+          find.textContaining(mediumDay(sessionStart(today(), 4))), findsOneWidget);
+      // Dates picked any other way stay put when the month changes.
+      await tester.tap(find.text('This month'));
+      await settle();
+      await tester.tap(find.byTooltip('Change session start'));
+      await settle();
+      await tester.scrollUntilVisible(find.text('1 Jul'), 100,
+          scrollable: find.byType(Scrollable).last);
+      await tester.tap(find.text('1 Jul'));
+      await settle();
+      final monthStart = DateTime(today().year, today().month, 1);
+      expect(find.textContaining(mediumDay(monthStart)), findsOneWidget);
       await tester.scrollUntilVisible(find.text('Excel options'), 200,
           scrollable: find.byType(Scrollable).first);
       await tester.pump();
       await tester.tap(find.text('Excel options'));
       await visit('Export options open');
       expect(find.text('Low attendance in red'), findsOneWidget);
+      // Dropdown: six limits from 50% to 75%.
+      await tester.tap(find.text('75%').first);
+      await visit('Low limit dropdown');
+      expect(find.text('50%'), findsWidgets);
+      await tester.tap(find.text('60%').last);
+      await visit('Low limit chosen');
+      expect(find.text('60%'), findsOneWidget);
+      expect(await tester.runAsync(() => repo.getMeta('excel_low_percent')),
+          '60');
       await back();
 
       await tester.tap(find.byTooltip('Backup'));
