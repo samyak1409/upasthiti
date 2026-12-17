@@ -11,6 +11,7 @@ import 'helpers.dart';
 
 class FakeFolder implements BackupFolder {
   final Map<String, Uint8List> files = {};
+  int writes = 0;
   Uint8List? fileToPick;
   bool failWrites = false;
   bool accessible = true;
@@ -34,6 +35,7 @@ class FakeFolder implements BackupFolder {
   @override
   Future<void> write(String uri, String name, Uint8List bytes) async {
     if (failWrites) throw Exception('disk full');
+    writes++;
     files[name] = bytes;
   }
 
@@ -359,6 +361,52 @@ void main() {
     final saved = decodeBackup(folder.files[copies.single]!);
     expect((saved['classes'] as List).single['name'], 'Current');
     expect((await repo.classes()).single.name, 'Other');
+  });
+
+  test('Back up now cancels the pending automatic backup (no duplicate)',
+      () async {
+    final svc2 = BackupService(
+        repo: repo,
+        folder: folder,
+        localDir: tmp,
+        debounce: const Duration(milliseconds: 80));
+    await svc2.init();
+    await svc2.chooseFolder();
+    await repo.addClass('X'); // schedules an automatic backup (both services)
+    svc.dispose(); // keep only svc2 listening
+    final before = folder.writes;
+    await svc2.backupNow();
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(folder.writes - before, 1);
+    svc2.dispose();
+  });
+
+  test('a refused restore leaves no safety copies behind', () async {
+    await svc.chooseFolder();
+    await repo.addClass('Mine');
+    final copiesBefore = folder.files.keys.length;
+    final empty = encodeBackupData({'classes': [], 'students': [], 'attendance': []});
+    await expectLater(svc.restoreBytes(empty), throwsFormatException);
+    expect(folder.files.keys.where((n) => n.contains('before-restore')),
+        isEmpty);
+    expect(folder.files.keys.length, copiesBefore);
+    expect(tmp.listSync().where((f) => f.path.contains('before-restore')),
+        isEmpty);
+    expect((await repo.classes()).single.name, 'Mine');
+  });
+
+  test('restored names are tidied like names typed in the app', () async {
+    await svc.restoreBytes(encodeBackupData({
+      'classes': [
+        {'id': 1, 'name': '  11-A   Maths ', 'archived': 0}
+      ],
+      'students': [
+        {'id': 1, 'class_id': 1, 'name': ' Aarav   Sharma ', 'roll': 1, 'archived': 0}
+      ],
+      'attendance': [],
+    }));
+    expect((await repo.classes()).single.name, '11-A Maths');
+    expect((await repo.students(1)).single.name, 'Aarav Sharma');
   });
 
   test('cancelled pickers change nothing', () async {

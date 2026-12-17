@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app.dart';
@@ -39,11 +41,56 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   /// open: a tap made just before going Back is still written.
   late final Repository _repo;
 
+  /// The calendar day the screen last saw as "today". Set in [initState]
+  /// (not lazily, which would only read the clock at the first check).
+  late DateTime _seenToday;
+  late final AppLifecycleListener _lifecycle;
+  Timer? _midnight;
+
   @override
   void initState() {
     super.initState();
     _repo = AppScope.of(context).repo;
+    _seenToday = today();
+    // If the date changes while this screen is open (e.g. left open
+    // overnight), a screen that was showing "today" moves to the new today,
+    // so the next morning's taps never go to yesterday.
+    // On resume the midnight timer is also re-aimed: Android pauses timers
+    // while the phone sleeps, so after a night asleep it could fire late.
+    _lifecycle = AppLifecycleListener(onResume: () {
+      _checkDayChange();
+      if (mounted) _scheduleMidnight();
+    });
+    _scheduleMidnight();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _midnight?.cancel();
+    super.dispose();
+  }
+
+  void _scheduleMidnight() {
+    _midnight?.cancel();
+    _midnight = Timer(untilNextDay(), () {
+      _checkDayChange();
+      _scheduleMidnight();
+    });
+  }
+
+  void _checkDayChange() {
+    if (!mounted) return;
+    final now = today();
+    if (isSameDay(now, _seenToday)) return;
+    final wasToday = isSameDay(_date, _seenToday);
+    _seenToday = now;
+    if (wasToday) {
+      _goTo(now);
+    } else {
+      setState(() {}); // refresh the "Today" label and the next-day button
+    }
   }
 
   Future<void> _load() async {
@@ -220,7 +267,11 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                       backgroundColor: presentColor.withValues(alpha: 0.14),
                       minimumSize: const Size.fromHeight(48),
                     ),
-                    onPressed: _students.isEmpty ? null : () => _setAll(true),
+                    // Not while a day is loading: the list would still be
+                    // the previous day's.
+                    onPressed: _loading || _students.isEmpty
+                        ? null
+                        : () => _setAll(true),
                     child: const _FitRow(
                         icon: Icon(Icons.done_all), text: Text('All present')),
                   ),
@@ -233,7 +284,9 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                       backgroundColor: absentColor.withValues(alpha: 0.14),
                       minimumSize: const Size.fromHeight(48),
                     ),
-                    onPressed: _students.isEmpty ? null : () => _setAll(false),
+                    onPressed: _loading || _students.isEmpty
+                        ? null
+                        : () => _setAll(false),
                     child: const _FitRow(
                         icon: Icon(Icons.remove_done), text: Text('All absent')),
                   ),

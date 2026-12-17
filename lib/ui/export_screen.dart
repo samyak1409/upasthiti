@@ -166,7 +166,7 @@ class _ExportScreenState extends State<ExportScreen> {
                     title: Text(
                         '${mediumDay(_range.start)}  →  ${mediumDay(_range.end)}'),
                     subtitle: Text(
-                        '${_range.end.difference(_range.start).inDays + 1} days · tap to change'),
+                        '${_dayCount(_range)} days · tap to change'),
                     onTap: _pickRange,
                   ),
                 ),
@@ -261,3 +261,11 @@ class _ExportScreenState extends State<ExportScreen> {
     );
   }
 }
+
+/// Number of calendar days in [r], inclusive. Counted in UTC so a day that
+/// is 23 or 25 hours long (daylight saving) can't make it off by one.
+int _dayCount(DateTimeRange r) =>
+    DateTime.utc(r.end.year, r.end.month, r.end.day)
+        .difference(DateTime.utc(r.start.year, r.start.month, r.start.day))
+        .inDays +
+    1;

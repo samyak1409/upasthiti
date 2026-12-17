@@ -386,6 +386,8 @@ class BackupService {
     var wrote = false;
     final run = () async {
       _dirty = false;
+      // This backup covers any pending change; don't run it again later.
+      _timer?.cancel();
       status.value = status.value.copyWith(running: true);
       String? error;
       try {
@@ -464,20 +466,42 @@ class BackupService {
   Future<void> restoreBytes(List<int> bytes) async {
     final data = decodeBackup(bytes);
     final currentData = await repo.dump();
+    String? localCopy, folderCopy;
+    final uri = status.value.folderUri;
     if (!_isEmpty(currentData)) {
       final now = DateTime.now();
       final current = encodeBackupData(currentData, now: now);
-      await _writeLocal(
-          'before-restore-${now.millisecondsSinceEpoch}.json', current);
-      final uri = status.value.folderUri;
+      localCopy = 'before-restore-${now.millisecondsSinceEpoch}.json';
+      await _writeLocal(localCopy, current);
       if (uri != null) {
         try {
           await folder.write(uri, beforeRestoreFileName(now), current);
+          folderCopy = beforeRestoreFileName(now);
         } catch (_) {
           // The private copy above still exists; don't block the restore.
         }
       }
     }
+    try {
+      await _replaceAllWithMessages(data);
+    } catch (_) {
+      // Nothing was changed, so the safety copies aren't needed.
+      if (localCopy != null) {
+        try {
+          await File('${localDir.path}/$localCopy').delete();
+        } catch (_) {}
+      }
+      if (uri != null && folderCopy != null) {
+        try {
+          await folder.delete(uri, folderCopy);
+        } catch (_) {}
+      }
+      rethrow;
+    }
+  }
+
+  /// Runs [Repository.replaceAll], turning its errors into clear messages.
+  Future<void> _replaceAllWithMessages(Map<String, Object?> data) async {
     try {
       await repo.replaceAll(data);
     } on FormatException catch (e) {

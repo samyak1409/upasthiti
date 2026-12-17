@@ -35,7 +35,7 @@ Built so that one teacher's attendance records never depend on someone else's ap
 
 ## Tech
 
-Flutter (Android now; the code is cross-platform except for the small backup-folder bridge in `MainActivity.kt`).
+Flutter. **Android only for now:** the backup-folder bridge (`MainActivity.kt`) exists only on Android, and the app can't be used without a backup folder. Everything else is cross-platform, so an iOS version would need just that bridge.
 
 ```
 lib/

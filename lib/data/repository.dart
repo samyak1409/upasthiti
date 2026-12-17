@@ -515,7 +515,7 @@ class Repository extends ChangeNotifier {
       for (final c in classes) {
         batch.insert('classes', {
           'id': c['id'] as int,
-          'name': c['name'] as String,
+          'name': _clean(c['name'] as String), // same tidying as the app
           'archived': (c['archived'] as int?) ?? 0,
         });
       }
@@ -523,7 +523,7 @@ class Repository extends ChangeNotifier {
         batch.insert('students', {
           'id': s['id'] as int,
           'class_id': s['class_id'] as int,
-          'name': s['name'] as String,
+          'name': _clean(s['name'] as String),
           'roll': s['roll'] as int?,
           'archived': (s['archived'] as int?) ?? 0,
         });

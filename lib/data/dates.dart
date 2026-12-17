@@ -9,9 +9,20 @@ String dayKey(DateTime d) => _keyFormat.format(DateTime(d.year, d.month, d.day))
 
 DateTime parseDayKey(String key) => _keyFormat.parseStrict(key);
 
+/// The current time. Tests replace this to simulate the date changing.
+DateTime Function() clockNow = DateTime.now;
+
 DateTime today() {
-  final now = DateTime.now();
+  final now = clockNow();
   return DateTime(now.year, now.month, now.day);
+}
+
+/// How long until the next midnight (local time), plus a small margin.
+Duration untilNextDay() {
+  final now = clockNow();
+  return DateTime(now.year, now.month, now.day + 1)
+          .difference(now) +
+      const Duration(seconds: 1);
 }
 
 DateTime dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);

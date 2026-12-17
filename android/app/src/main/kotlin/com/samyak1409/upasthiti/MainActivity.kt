@@ -110,15 +110,15 @@ class MainActivity : FlutterActivity() {
 
     /**
      * Writes [bytes] as [name] in [dir] without ever leaving a half-written
-     * file under a good file's name:
+     * file under the real name, whether or not the file already exists:
      *
      *   1. write the new data to "<name>.<stamp>.tmp" (old file untouched);
-     *   2. rename the old file to "<name>.<stamp>.old" (kept, complete);
+     *   2. if there is an old file, rename it to "<name>.<stamp>.old" (kept);
      *   3. rename the .tmp file to <name>;
      *   4. only then delete this name's leftovers.
      *
-     * Storage that can't rename files is refused with an error instead of
-     * risking an in-place overwrite; the old file stays untouched. If the
+     * Storage that can't rename files is refused with an error on the very
+     * first write, instead of risking an in-place overwrite later. If the
      * app is killed between steps 2 and 3, [recoverOrphans] later restores
      * the .old file (always complete: it was the previous good file).
      * octet-stream: providers never append or alter the extension.
@@ -126,13 +126,6 @@ class MainActivity : FlutterActivity() {
     private fun writeReplacing(dir: DocumentFile, name: String, bytes: ByteArray) {
         recoverOrphans(dir)
         val existing = dir.findFile(name)
-        if (existing == null) {
-            val file = dir.createFile(OCTET, name)
-                ?: throw IllegalStateException("Could not create $name")
-            writeTo(file, bytes, name)
-            deleteLeftovers(dir, name)
-            return
-        }
         val stamp = System.currentTimeMillis()
         val tmpName = "$name.$stamp.tmp"
         val tmp = dir.createFile(OCTET, tmpName)
@@ -140,15 +133,16 @@ class MainActivity : FlutterActivity() {
         try {
             writeTo(tmp, bytes, tmpName)
         } catch (e: Exception) {
-            tmp.delete() // incomplete; the old file is untouched
+            tmp.delete() // incomplete; any old file is untouched
             throw e
         }
-        if (!existing.renameTo("$name.$stamp.old")) {
+        if (existing != null && !existing.renameTo("$name.$stamp.old")) {
             tmp.delete()
             throw IllegalStateException(NO_RENAME)
         }
         if (!tmp.renameTo(name)) {
-            existing.renameTo(name) // put the old file back
+            existing?.renameTo(name) // put the old file back
+            tmp.delete()
             throw IllegalStateException(NO_RENAME)
         }
         deleteLeftovers(dir, name)

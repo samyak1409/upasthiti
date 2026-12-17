@@ -281,4 +281,57 @@ void main() {
     backup.dispose();
     await tester.runAsync(repo.close);
   });
+
+  testWidgets('screen left open overnight moves to the new today on resume',
+      (tester) async {
+    clockNow = () => DateTime(2026, 12, 16, 23, 50);
+    addTearDown(() => clockNow = DateTime.now);
+    late Repository repo;
+    late BackupService backup;
+    await tester.runAsync(() async {
+      repo = await openTestRepo();
+      final c = await repo.addClass('11-A Maths');
+      await repo.addStudents(c, ['Aarav']);
+      backup = BackupService(
+          repo: repo,
+          folder: FakeFolder(),
+          localDir: Directory.systemTemp.createTempSync('upasthiti_d'),
+          debounce: const Duration(hours: 1));
+      await backup.init();
+      await backup.chooseFolder();
+    });
+    Future<void> settle() async {
+      for (var i = 0; i < 5; i++) {
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)));
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+    }
+
+    await tester.pumpWidget(UpasthitiApp(repo: repo, backup: backup));
+    await settle();
+    await tester.tap(find.text('11-A Maths'));
+    await settle();
+    expect(find.text('Today · Wed, 16 Dec 2026'), findsOneWidget);
+
+    // Next morning, the app is brought back.
+    clockNow = () => DateTime(2026, 12, 17, 8, 0);
+    for (final s in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
+    await settle();
+    expect(find.text('Today · Thu, 17 Dec 2026'), findsOneWidget);
+    expect(find.textContaining('16 Dec'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox()); // dispose (cancels timers)
+    backup.dispose();
+    await tester.runAsync(repo.close);
+  });
 }
