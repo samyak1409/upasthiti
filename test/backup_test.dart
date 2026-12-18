@@ -494,18 +494,12 @@ void main() {
     expect((await repo.students(1)).single.name, 'Aditi Sharma');
   });
 
-  test('hasBackupFiles: by name only, and true when in doubt', () async {
-    expect(await svc.hasBackupFiles('u'), isFalse);
-    folder.files['other.pdf'] = Uint8List(0);
-    folder.files['upasthiti-backup-2026-12-01.json'] = Uint8List(0); // old
-    expect(await svc.hasBackupFiles('u'), isFalse);
+  test('canListFolder: false only when the folder can\'t be listed',
+      () async {
+    expect(await svc.canListFolder('u'), isTrue);
     folder.files[backupFileName] = Uint8List.fromList(utf8.encode('damaged'));
-    expect(await svc.hasBackupFiles('u'), isTrue);
-    folder.files.clear();
-    folder.files['$backupFileName.123.old'] = Uint8List(0);
-    expect(await svc.hasBackupFiles('u'), isTrue);
+    expect(await svc.canListFolder('u'), isTrue);
     folder.failList = true;
-    folder.files.clear();
-    expect(await svc.hasBackupFiles('u'), isTrue);
+    expect(await svc.canListFolder('u'), isFalse);
   });
 }

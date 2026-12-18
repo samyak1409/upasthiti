@@ -410,16 +410,14 @@ class BackupService {
     }
   }
 
-  /// Whether the folder holds a backup file at all (or a kept .old copy),
-  /// judged by name only, without reading it. Returns true when the folder
-  /// can't be listed, so callers that must not overwrite a backup refuse
-  /// whenever in doubt.
-  Future<bool> hasBackupFiles(String uri) async {
+  /// Whether the folder can be listed (it still exists and access to it
+  /// wasn't lost).
+  Future<bool> canListFolder(String uri) async {
     try {
-      return (await folder.list(uri))
-          .any((n) => n == backupFileName || keptOldPattern.hasMatch(n));
-    } catch (_) {
+      await folder.list(uri);
       return true;
+    } catch (_) {
+      return false;
     }
   }
 

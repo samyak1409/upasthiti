@@ -713,11 +713,12 @@ void main() {
     late BackupService backup;
     await tester.runAsync(() async {
       repo = await openTestRepo();
-      backup = BackupService(
-          repo: repo,
-          folder: FakeFolder());
+      final folder = FakeFolder();
+      backup = BackupService(repo: repo, folder: folder);
       await backup.init();
       await backup.chooseFolder();
+      // A backup left after he emptied the app himself doesn't block it.
+      folder.files[backupFileName] = Uint8List.fromList([1, 2, 3]);
     });
     Future<void> settle() async {
       for (var i = 0; i < 6; i++) {
@@ -810,23 +811,17 @@ void main() {
     await tester.runAsync(repo.close);
   });
 
-  testWidgets('seven taps do nothing if the folder already has a backup',
+  testWidgets('seven taps do nothing if the folder cannot be read',
       (tester) async {
     late Repository repo;
     late BackupService backup;
     final folder = FakeFolder();
     await tester.runAsync(() async {
-      final other = await openTestRepo();
-      await other.addClass('Real class');
-      await other.close();
-      // A backup file that can't be read: still never overwritten.
-      folder.files[backupFileName] = Uint8List.fromList([1, 2, 3]);
       repo = await openTestRepo();
-      backup = BackupService(
-          repo: repo,
-          folder: folder);
+      backup = BackupService(repo: repo, folder: folder);
       await backup.init();
-      await backup.chooseFolder(); // unreadable: nothing to ask about
+      await backup.chooseFolder();
+      folder.failList = true; // access lost after it was chosen
     });
     await tester.pumpWidget(UpasthitiApp(repo: repo, backup: backup));
     await tester.runAsync(

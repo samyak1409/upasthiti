@@ -32,11 +32,12 @@ const String kSampleDataMessage = 'Sample data added: 4 classes + 1 archived';
 /// **The one difference** (Samyak, 2026-12-17): where the alarm apps toggle
 /// developer settings, here the seven taps **load realistic sample data**
 /// (see `sample_data.dart`) — but only when the app has **no classes at
-/// all**, a backup folder is chosen and that folder holds **no backup files**
-/// (any `upasthiti-backup-…` file, damaged or not, or a folder that can't be
-/// read, counts as "has backups"); then a toast centred on the mark says so.
-/// Otherwise the taps do nothing, so real data and backups can never be
-/// touched.
+/// all** and a backup folder is chosen that can be read; then a toast
+/// centred on the mark says so. Otherwise the taps do nothing, so real data
+/// can never be touched. A backup already in the folder does not block it
+/// (Samyak, 2026-12-18): an empty app with a backup means he emptied it
+/// himself, and the first real class he adds would replace that backup just
+/// the same.
 class CraftedBy extends StatefulWidget {
   const CraftedBy({super.key, this.openSite});
 
@@ -100,9 +101,8 @@ class _CraftedByState extends State<CraftedBy> {
     // backup, and its automatic backup would overwrite the real file.
     final status = scope.backup.status.value;
     if (status.needsFolder) return;
-    // Nor into a folder holding ANY backup file, readable or not (or one
-    // that can't be listed): sample data would replace that file.
-    if (await scope.backup.hasBackupFiles(status.folderUri!)) return;
+    // Nor into a folder that can't be read (access lost, folder gone).
+    if (!await scope.backup.canListFolder(status.folderUri!)) return;
     if (!mounted) return;
     final centerY = _markCenterY;
     final accent = Theme.of(context).colorScheme.primary;
