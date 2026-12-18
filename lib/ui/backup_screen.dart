@@ -85,10 +85,16 @@ class BackupScreen extends StatelessWidget {
                       subtitle: const Text('Tap to change'),
                       onTap: () async {
                         try {
-                          await backup.chooseFolder(
+                          var same = false;
+                          final changed = await backup.chooseFolder(
                             onBackupFound: (found, app) =>
                                 askFolderBackup(context, found, app),
+                            onSameBackup: () => same = true,
                           );
+                          if (changed && same && context.mounted) {
+                            showMessage(context,
+                                'Folder changed: its backup already matches the app');
+                          }
                         } catch (e) {
                           if (!context.mounted) return;
                           // A refused restore is about the backup, not the folder.
@@ -203,6 +209,13 @@ class BackupScreen extends StatelessWidget {
     try {
       final file = await backup.pickBackupFile();
       if (file == null || !context.mounted) return;
+      if (await backup.matchesApp(file)) {
+        if (context.mounted) {
+          showMessage(
+              context, 'Nothing to restore: the app already has this data');
+        }
+        return;
+      }
       final app = await backup.currentSummary();
       if (!context.mounted) return;
       if (!await confirmRestore(context, file, app) || !context.mounted) {

@@ -212,8 +212,9 @@ void main() {
 
     folder.fileToPick = backup;
     final file = await svc.pickBackupFile();
+    expect(await svc.matchesApp(file!), isFalse);
     expect((await repo.classes()).single.name, 'Changed'); // not yet
-    expect(file!.summary.lastAttendance, DateTime(2026, 12, 16));
+    expect(file.summary.lastAttendance, DateTime(2026, 12, 16));
     await svc.restoreBytes(file.bytes);
     expect((await repo.classes()).single.name, 'Original');
     expect(await repo.marks(c, '2026-12-16'), {a: false});
@@ -221,6 +222,7 @@ void main() {
     expect(folder.files.keys, [backupFileName]);
     expect((decodeBackup(folder.files[backupFileName]!)['classes'] as List)
         .single['name'], 'Original');
+    expect(await svc.matchesApp(file), isTrue); // same data: nothing to do
   });
 
   test('pickBackupFile rejects a non-backup; cancel returns null', () async {
@@ -327,6 +329,19 @@ void main() {
       await repo.addClass('New');
       await svc.flush();
       expect(folder.files[backupFileName], same(theirs));
+    });
+
+    test('app with the same data: not asked, folder used', () async {
+      await repo.replaceAll(decodeBackup(theirs));
+      var same = false;
+      expect(
+          await svc.chooseFolder(
+              onBackupFound: (_, _) async => fail('should not ask'),
+              onSameBackup: () => same = true),
+          isTrue);
+      expect(same, isTrue);
+      expect(svc.status.value.needsFolder, isFalse);
+      expect((await repo.classes()).single.name, 'Old class');
     });
 
     test('app with data: sees both sides; replace backup with app data',

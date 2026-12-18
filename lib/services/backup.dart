@@ -350,11 +350,13 @@ class BackupService {
   /// [onBackupFound] decides what happens before anything is written:
   /// restore it, delete it (only offered when the app is empty) or replace
   /// it with the app's data. `app` (what the app holds) is null when it has no data.
-  /// A null answer cancels: the folder is not used.
+  /// A null answer cancels: the folder is not used. Not asked when the
+  /// backup holds exactly the app's data ([onSameBackup] is called).
   Future<bool> chooseFolder(
       {Future<FolderBackupChoice?> Function(
               FoundBackup found, BackupSummary? app)?
-          onBackupFound}) async {
+          onBackupFound,
+      void Function()? onSameBackup}) async {
     final uri = await folder.pickFolder();
     if (uri == null) return false;
     String? name;
@@ -364,8 +366,12 @@ class BackupService {
     final sameFolder = uri == status.value.folderUri;
     if (name != null && !sameFolder) {
       final found = await findBackup(uri);
-      if (found != null) {
-        final data = await repo.dump();
+      final data = await repo.dump();
+      // A backup with exactly the app's data needs no choice: just use it.
+      final same =
+          found != null && _sameData(decodeBackup(found.bytes), data);
+      if (same) onSameBackup?.call();
+      if (found != null && !same) {
         final app = _isEmpty(data) ? null : BackupSummary.of(data);
         final choice = await onBackupFound?.call(found, app);
         switch (choice) {
@@ -519,6 +525,11 @@ class BackupService {
   /// What the app holds now.
   Future<BackupSummary> currentSummary() async =>
       BackupSummary.of(await repo.dump());
+
+  /// Whether [file] holds exactly the app's current data (restoring it
+  /// would change nothing).
+  Future<bool> matchesApp(FoundBackup file) async =>
+      _sameData(decodeBackup(file.bytes), await repo.dump());
 
   static bool _isEmpty(Map<String, Object?> data) =>
       (data['classes'] as List).isEmpty &&
