@@ -5,6 +5,7 @@ import 'package:sqflite/sqflite.dart';
 import 'app.dart';
 import 'data/repository.dart';
 import 'services/backup.dart';
+import 'services/updater.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -12,5 +13,7 @@ Future<void> main() async {
       await Repository.open(p.join(await getDatabasesPath(), 'upasthiti.db'));
   final backup = BackupService(repo: repo, folder: AndroidBackupFolder());
   await backup.init();
-  runApp(UpasthitiApp(repo: repo, backup: backup));
+  final updates =
+      UpdateService(repo: repo, platform: AndroidUpdatePlatform());
+  runApp(UpasthitiApp(repo: repo, backup: backup, updates: updates));
 }

@@ -68,4 +68,5 @@ flutter {
 
 dependencies {
     implementation("androidx.documentfile:documentfile:1.1.0")
+    implementation("androidx.core:core:1.13.1")
 }

@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Handler
 import android.provider.DocumentsContract
 import android.os.Looper
+import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -116,6 +117,49 @@ class MainActivity : FlutterActivity() {
             "deleteFile" -> background(result) {
                 tree(call.argument("uri")!!)?.findFile(call.argument("name")!!)?.delete() ?: false
             }
+            "appVersion" -> result.success(
+                packageManager.getPackageInfo(packageName, 0).versionName)
+            "canInstall" -> result.success(canInstall())
+            "openInstallSettings" -> {
+                // "Install unknown apps" for this app; answers once the
+                // user comes back (true if it is now allowed).
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    result.success(true)
+                } else {
+                    startPicker(
+                        Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:$packageName")),
+                        REQ_INSTALL, result,
+                    )
+                }
+            }
+            "sha256" -> background(result) {
+                val md = java.security.MessageDigest.getInstance("SHA-256")
+                java.io.File(call.argument<String>("path")!!).inputStream().use { input ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        md.update(buf, 0, n)
+                    }
+                }
+                md.digest().joinToString("") { "%02x".format(it) }
+            }
+            "installApk" -> {
+                // Android itself asks for "Install unknown apps" the first
+                // time, and refuses an APK not signed with the same key.
+                val apk = java.io.File(call.argument<String>("path")!!)
+                val uri = FileProvider.getUriForFile(this, "$packageName.updates", apk)
+                val intent = Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                try {
+                    startActivity(intent)
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("install", e.message ?: "Could not open the installer.", null)
+                }
+            }
             else -> result.notImplemented()
         }
     }
@@ -222,6 +266,9 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun canInstall(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
+
     private fun tree(uri: String): DocumentFile? =
         DocumentFile.fromTreeUri(this, Uri.parse(uri))?.takeIf { it.exists() && it.isDirectory }
 
@@ -258,6 +305,11 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_INSTALL) {
+            pending?.success(canInstall())
+            pending = null
+            return
+        }
         if (requestCode != REQ_FOLDER && requestCode != REQ_FILE && requestCode != REQ_SAVE) return
         val result = pending ?: return
         pending = null
@@ -307,5 +359,6 @@ class MainActivity : FlutterActivity() {
         private const val REQ_FOLDER = 4101
         private const val REQ_FILE = 4102
         private const val REQ_SAVE = 4103
+        private const val REQ_INSTALL = 4104
     }
 }

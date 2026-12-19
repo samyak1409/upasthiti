@@ -12,6 +12,7 @@ import 'common.dart';
 import 'export_screen.dart';
 import 'students_screen.dart';
 import 'theme.dart';
+import 'update_prompt.dart';
 import 'crafted_by.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -30,6 +31,12 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _lifecycle = AppLifecycleListener(
         onResume: () => mounted ? setState(() {}) : null);
+    // Quietly checks for an update when the app opens.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final updates = AppScope.of(context).updates;
+      if (updates != null) checkForUpdate(context, updates);
+    });
   }
 
   @override
@@ -85,6 +92,10 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           PopupMenuButton<String>(
             onSelected: (v) {
+              final updates = AppScope.of(context).updates;
+              if (v == 'update' && updates != null) {
+                checkForUpdate(context, updates, manual: true);
+              }
               if (v == 'archived') {
                 Navigator.push(
                     context,
@@ -94,6 +105,7 @@ class _HomeScreenState extends State<HomeScreen> {
             },
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'archived', child: Text('Archived classes')),
+              PopupMenuItem(value: 'update', child: Text('Check for updates')),
             ],
           ),
         ],

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'data/repository.dart';
 import 'services/backup.dart';
+import 'services/updater.dart';
 import 'ui/home_screen.dart';
 import 'ui/setup_screen.dart';
 import 'ui/theme.dart';
@@ -18,11 +19,15 @@ class AppScope extends InheritedWidget {
     super.key,
     required this.repo,
     required this.backup,
+    this.updates,
     required super.child,
   });
 
   final Repository repo;
   final BackupService backup;
+
+  /// Null in tests: no update checks.
+  final UpdateService? updates;
 
   static AppScope of(BuildContext context) =>
       context.getInheritedWidgetOfExactType<AppScope>()!;
@@ -33,10 +38,12 @@ class AppScope extends InheritedWidget {
 }
 
 class UpasthitiApp extends StatefulWidget {
-  const UpasthitiApp({super.key, required this.repo, required this.backup});
+  const UpasthitiApp(
+      {super.key, required this.repo, required this.backup, this.updates});
 
   final Repository repo;
   final BackupService backup;
+  final UpdateService? updates;
 
   @override
   State<UpasthitiApp> createState() => _UpasthitiAppState();
@@ -71,6 +78,7 @@ class _UpasthitiAppState extends State<UpasthitiApp> {
     return AppScope(
       repo: widget.repo,
       backup: widget.backup,
+      updates: widget.updates,
       child: MaterialApp(
         title: 'Upasthiti',
         debugShowCheckedModeBanner: false,
