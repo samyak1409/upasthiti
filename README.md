@@ -54,8 +54,10 @@ flutter build apk --release --target-platform android-arm64 --split-debug-info=b
 
 The app checks GitHub's latest release on opening, and from ⋮ → Check for updates. "Later" works until 24 hours after the first skip; then updating is required.
 
-1. Bump `version:` in `pubspec.yaml` (e.g. `1.0.1+2`; the number after `+` must always go up) and commit.
-2. `git tag -a v1.0.1 -m "What's new (shown in the app)"`
+Versions are whole numbers, one per release (v1 and v2 are tags on old commits; v3 is the first with the updater).
+
+1. Set `version:` in `pubspec.yaml` to `N.0.0+N` (e.g. `4.0.0+4`) and commit.
+2. `git tag -a v4 -m "What's new (shown in the app)"`
 3. `git push && git push --tags`
 
 `.github/workflows/release.yml` then tests, builds, signs and publishes the APK. One-time setup: repo secrets `KEYSTORE_BASE64` (`base64 -i android/app/upasthiti-release.jks`), `STORE_PASSWORD`, `KEY_PASSWORD`, `KEY_ALIAS` (from `android/key.properties`).

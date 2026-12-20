@@ -62,6 +62,13 @@ Release rel(String v, {String? sha}) =>
     Release(version: v, notes: 'Fixes', apkUrl: 'https://x/u.apk', sha256: sha);
 
 void main() {
+  test('whole-number versions', () {
+    expect(isNewer('4', '3.0.0'), isTrue);
+    expect(isNewer('3', '3.0.0'), isFalse);
+    expect(shortVersion('3.0.0'), '3');
+    expect(shortVersion('3.0.1'), '3.0.1');
+  });
+
   test('isNewer compares numerically', () {
     expect(isNewer('1.0.10', '1.0.9'), isTrue);
     expect(isNewer('1.1', '1.0.5'), isTrue);
@@ -193,13 +200,13 @@ void main() {
     testWidgets('offers Later first, then only Update after 24 h',
         (tester) async {
       await open(tester);
-      expect(find.text('Update available (1.0.1)'), findsOneWidget);
+      expect(find.text('Update available (version 1.0.1)'), findsOneWidget);
       await tester.tap(find.text('Later'));
       for (var i = 0; i < 3; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
         await tester.pumpAndSettle();
       }
-      expect(find.text('Update available (1.0.1)'), findsNothing);
+      expect(find.text('Update available (version 1.0.1)'), findsNothing);
 
       now = now.add(const Duration(hours: 25));
       await open(tester);
@@ -210,7 +217,7 @@ void main() {
         await tester.pump();
       }
       expect(fake.installs, 1);
-      expect(find.text('Update available (1.0.1)'), findsOneWidget); // stays
+      expect(find.text('Update available (version 1.0.1)'), findsOneWidget); // stays
       // Back without the update installed: Later is offered again.
       expect(find.text('Later'), findsOneWidget);
     });

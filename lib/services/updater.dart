@@ -131,6 +131,9 @@ class UpdateService {
   }
 }
 
+/// How a version is shown: "3.0.0" → "3" (versions are whole numbers).
+String shortVersion(String v) => v.replaceFirst(RegExp(r'(\.0)+$'), '');
+
 /// Whether version [a] ("1.2.3") is newer than [b]. Missing parts count as 0;
 /// anything after "+" or "-" is ignored.
 bool isNewer(String a, String b) {

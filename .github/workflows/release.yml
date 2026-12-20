@@ -1,6 +1,7 @@
-# Publishes a release when a version tag is pushed:
-#   1. bump `version:` in pubspec.yaml (e.g. 1.0.1+2), commit
-#   2. git tag -a v1.0.1 -m "What's new, in plain words (shown in the app)"
+# Publishes a release when a version tag is pushed. Versions are whole
+# numbers: version N is `version: N.0.0+N` in pubspec.yaml and tag vN.
+#   1. set `version:` in pubspec.yaml (e.g. 4.0.0+4), commit
+#   2. git tag -a v4 -m "What's new, in plain words (shown in the app)"
 #   3. git push && git push --tags
 # Builds, signs and attaches the APK; the app finds it via GitHub's
 # "latest release". Needs 4 repo secrets: KEYSTORE_BASE64, STORE_PASSWORD,
@@ -24,8 +25,9 @@ jobs:
 
       - name: Tag must match pubspec version
         run: |
-          v=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
-          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME != pubspec $v"; exit 1; }
+          v=$(grep '^version:' pubspec.yaml | sed 's/version: *//')
+          n=${GITHUB_REF_NAME#v}
+          [ "$v" = "$n.0.0+$n" ] || { echo "Tag $GITHUB_REF_NAME needs version: $n.0.0+$n in pubspec.yaml (found $v)"; exit 1; }
 
       # Android refuses an update whose build number (after "+") isn't
       # higher, which would leave every phone stuck on the forced dialog.

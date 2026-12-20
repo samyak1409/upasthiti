@@ -32,7 +32,7 @@ Future<void> checkForUpdate(BuildContext context, UpdateService updates,
   if (release == null) {
     if (manual) {
       final v = await updates.installedVersion();
-      if (context.mounted) showMessage(context, 'You have the latest version ($v).');
+      if (context.mounted) showMessage(context, 'You have the latest version (${shortVersion(v)}).');
     }
     return;
   }
@@ -107,7 +107,7 @@ class _UpdateDialogState extends State<_UpdateDialog> {
     return PopScope(
       canPop: false,
       child: AlertDialog(
-        title: Text('Update available (${widget.release.version})'),
+        title: Text('Update available (version ${shortVersion(widget.release.version)})'),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
